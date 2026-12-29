@@ -126,7 +126,7 @@ next_action = [
 ]
 evidence = [
   { kind = "source", reference = "package/cpu/NezhaCpu.c", result = "SM8850 CPU frequency scaling and thermal governor implementation." },
-  { kind = "device", reference = "docs/HARDWARE-VERIFICATION.md", command = "fastboot boot boot-final.img (ios27-main-thermal-opt-003 / ios27-main-net-unblock-002)", revision = "fef61822eb6f", result = "All 8 cores online with PSCI 1.1 OSI cluster retention (0x01000054 rc=0), Canoe 6+2 WALT DVFS, fast_kern=0, and zero panics." },
+  { kind = "device", reference = "docs/HARDWARE-VERIFICATION.md", command = "fastboot boot boot-final.img (ios27-main-thermal-opt-003 / ios27-main-net-unblock-002)", revision = "fef61822eb6f192e4f0552d16d024ea9c2ed1308", result = "All 8 cores online with PSCI 1.1 OSI cluster retention (0x01000054 rc=0), Canoe 6+2 WALT DVFS, fast_kern=0, and zero panics." },
 ]
 
 [[area]]
@@ -331,7 +331,7 @@ next_action = [
 ]
 evidence = [
   { kind = "source", reference = "package/NezhaAth12k/WifiNet.cpp", result = "WCN7860 Peach HW2.0 Wi-Fi 7 XNU network interface driver." },
-  { kind = "device", reference = "docs/HARDWARE-VERIFICATION.md", command = "fastboot boot boot-final.img (ios27-main-net-unblock-002)", revision = "fef61822eb6f", result = "Verified WIFI7_OK at 2882.3 Mbps PHY (827.5 up / 439.3 down Mbps), STA PS 100 ms, and NezhaNetHeal 62/62 app network access restored." },
+  { kind = "device", reference = "docs/HARDWARE-VERIFICATION.md", command = "fastboot boot boot-final.img (ios27-main-net-unblock-002)", revision = "fef61822eb6f192e4f0552d16d024ea9c2ed1308", result = "Verified WIFI7_OK at 2882.3 Mbps PHY (827.5 up / 439.3 down Mbps), STA PS 100 ms, and NezhaNetHeal 62/62 app network access restored." },
 ]
 
 [[area]]
@@ -428,7 +428,7 @@ next_action = [
 ]
 evidence = [
   { kind = "source", reference = "package/power27/platform/NezhaPowerRuntime.cpp", result = "SM8850 PMIC/ADC/SPMIv8 and SC8585 fast-charge runtime." },
-  { kind = "device", reference = "docs/HARDWARE-VERIFICATION.md", command = "fastboot boot boot-final.img (ios27-main-thermal-opt-003)", revision = "fef61822eb6f", result = "Verified battery telemetry, 10 s IOPMPowerSource dedup, SC8585 fast charge, and -90 mA (0.36 W) idle power." },
+  { kind = "device", reference = "docs/HARDWARE-VERIFICATION.md", command = "fastboot boot boot-final.img (ios27-main-thermal-opt-003)", revision = "fef61822eb6f192e4f0552d16d024ea9c2ed1308", result = "Verified battery telemetry, 10 s IOPMPowerSource dedup, SC8585 fast charge, and -90 mA (0.36 W) idle power." },
 ]
 
 [[area]]
