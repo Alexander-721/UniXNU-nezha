@@ -6,24 +6,24 @@ UniXNU Format 2 device repository for running **iOS 27.0.1 (`24A446`, arm64e, 4 
 
 This repository contains **only the latest verified source code**. It contains **no Apple binaries**, **no proprietary vendor firmware blobs**, and **no Apple ID / App Store account-login source code**.
 
-## Hardware Status (`ios27-main-volkeys27-002` + `loader023`)
+## Hardware Status (`ios27-main-net-unblock-002` + `loader027`)
 
 | Subsystem | Status | Notes |
 | --- | --- | --- |
 | UEFI & Dual-Boot | `device-verified` | Source-only `uefi/nezhaPkg` + `NezhaPinnedBootDxe` (`PinnedUsbBringup.h` cold USB3 QMP/eUSB2 bring-up); non-destructive pinned files alongside Android HyperOS |
-| CPU & Thermal | `device-verified` | All 8 SM8850 cores, native arm64e PAC, `fast_pri` Prime-core scheduling, 18-level DVFS, battery hysteresis thermal ladder |
+| CPU & Thermal | `device-verified` | All 8 SM8850 cores, native arm64e PAC, PSCI 1.1 OSI cluster retention (`0x01000054`), Canoe 6+2 WALT governor, `fast_pri` (`fast_kern=0`), 18-level DVFS, `-90 mA` (`0.36 W`) idle power |
 | Memory & Storage | `device-verified` | 13 GiB RAM map, isolated SMMU banks, read-only verified UFS root, 128 GiB persistent APFS Data pinned file |
-| GPU (Adreno 840) | `device-verified` | Pure-Native Metal V2 (`AIR -> NIR -> IR3 -> Gen8 PM4`, zero Turnip/Vulkan), hardware IRQ 332, NEON true-color `YCbCr -> RGBA8`, Safari WebGL 2.0, Weather app shaders |
+| GPU (Adreno 840) | `device-verified` | Pure-Native Metal V2 (`AIR -> NIR -> IR3 -> Gen8 PM4`, zero Turnip/Vulkan), hardware IRQ 332, `HWCG` + `160 MHz` idle DCVS, NEON true-color `YCbCr -> RGBA8`, Safari WebGL 2.0, Weather app shaders |
 | Touch & Physical Buttons | `device-verified` | Multi-touch HID + dedicated in-kernel `NativeNezhaButtons` Consumer Control (`0x0c/0x01`) physical volume up/down & power keys |
-| Display & Dynamic Island | `device-verified` | SM8850 DPU zero-copy direct scanout (`120.2 Hz` scanline PLL), landscape Liquid Glass fix, brightness + ALS, Dynamic Island (`iPhone19,3` / 62 pt / auto-hide / capture exclusion) |
+| Display & Dynamic Island | `device-verified` | SM8850 DPU zero-copy direct scanout (`120.2 Hz` scanline PLL), landscape Liquid Glass fix, brightness + ALS, Dynamic Island (`iPhone19,3` `ZP/A` / 62 pt / auto-hide / capture exclusion) |
 | Widgets & LaunchServices | `device-verified` | Persistent `.csstore` & `IconsCache` (`0` missing store units, `0` Metal re-renders, `301 -> 0` broken `.app/` plugins), Home Screen widgets & Weather interactive AQI map |
 | Video Codec (Iris VPU 4.0) | `device-verified` | Hardware H.264/HEVC decode (`AVD`/`HEVCH8`) + hardware HEVC screen-recording encode (`7/7` silicon selftest) |
 | Camera (`Camera 186`) | `device-verified` | Metal Compute ISP (zero CPU fallback), rear `0.6x` JN5 / `1x` OVX10500U / `3.2x` HPE + `OV50M` front, `AK7316`/`SEM1218S` AF, `PMH0101` flash & 10-step torch |
-| Wi-Fi 7 (`WCN7860`) | `device-verified` | Linux v7.0.14 `ath12k` Peach HW2.0, 2.4/5 GHz 160 MHz 802.11be MCS 13 (`2882.3 Mbps` PHY; `827.5` up / `439.3` down Mbps LAN) |
+| Wi-Fi 7 (`WCN7860`) & App Network | `device-verified` | Linux v7.0.14 `ath12k` Peach HW2.0, 2.4/5 GHz 160 MHz 802.11be MCS 13 (`2882.3 Mbps` PHY; `827.5` up / `439.3` down Mbps LAN), `8 ms` idle poll + `STA PS`, `NezhaNetHeal` (`ZP/A` + `CommCenter` unblock) |
 | Cellular Baseband | `device-verified` | SM8850 QRTR/QMI/IPA bridge: dual-SIM bidirectional VoLTE voice, SMS, and cellular data |
-| Audio | `device-verified` | AudioReach DSP + TAS amps: speaker, earpiece, and microphone PCM capture |
+| Audio | `device-verified` | AudioReach DSP + TAS amps: speaker, earpiece, microphone PCM capture, silent fast-path (`slot_zero_clean`) + `8 ms` idle backoff |
 | Bluetooth & GNSS | `device-verified` | WCN7860 GENI UART Bluetooth (`3.2 Mbps`) and QMI LOC GNSS (`NezhaLocation`) |
-| Sensors, Haptics & Power | `device-verified` | `LSM6DSV` CoreMotion + `TCS3760` proximity (manual sensor app), `HAP530` haptics, `SC8585` 4:1 fast charge + PMIC/ADC/SPMIv8 |
+| Sensors, Haptics & Power | `device-verified` | `LSM6DSV` CoreMotion (`5 Hz` idle + `50 ms` Gyro FIFO) + `TCS3760` proximity (manual sensor app), `HAP530` haptics, `SC8585` 4:1 fast charge + `10 s` `IOPMPowerSource` dedup |
 | Security & VPN | `device-verified` | `SoftwareAES` selector `0x8a4` (post-boot `AppleImage4` fix), `AppleKeyStoreState`, and `NezhaMiniAcm` (enables third-party VPN profiles) |
 
 
@@ -39,7 +39,7 @@ Follows the [UniXNU Format 2 device repository layout](https://unixnu.com/portin
 
 - `board.toml`, `porting.toml`, `feeds.toml`, `unixnu.lock`, `local.toml.example`, `proprietary-files.txt`
 - `configs/`, `dts/`, `soc/`, `patches/`, `package/`, `components/`
-- `drivers/` — `Adreno840`, `NativeMetalA840`, `IrisVideoDecoders`, `NezhaCamera27`, `NezhaCameraLS27`, `NezhaIsland27`, `NezhaLocation`, `GopFramebuffer`, `RamBlock`, `ShengUfs`, `QcomXnuUsbDebug`, `SoftwareAES`
+- `drivers/` — `Adreno840`, `NativeMetalA840`, `IrisVideoDecoders`, `NezhaCamera27`, `NezhaCameraLS27`, `NezhaIsland27`, `NezhaNetHeal`, `NezhaLocation`, `GopFramebuffer`, `RamBlock`, `ShengUfs`, `QcomXnuUsbDebug`, `SoftwareAES`
 - `uefi/` — source-only `nezhaPkg` (`NezhaPinnedBootDxe` + `PinnedUsbBringup.h`) and `dualboot/nezha_ios_switch.c`
 - `scripts/` (`scripts/package.sh`), `tests/`, `tools/` (`tools/pinfile/`), `docs/` ([ARCHITECTURE.md](docs/ARCHITECTURE.md), [DUALBOOT.md](docs/DUALBOOT.md), [HARDWARE-VERIFICATION.md](docs/HARDWARE-VERIFICATION.md))
 

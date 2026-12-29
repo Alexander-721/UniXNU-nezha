@@ -11,6 +11,7 @@
 #include <kern/clock.h>
 #include <kern/kalloc.h>
 #include <pexpert/device_tree.h>
+#include <pexpert/pexpert.h>
 #include <IOKit/IOLib.h>
 #endif
 #include "../platform/NbBaseband.h"
@@ -92,12 +93,21 @@ static int setup(void)
 static void worker(void *arg,wait_result_t reason)
 {
     (void)arg;(void)reason;int r=NB_PENDING;uint64_t deadline=now_ms()+90000;
+#ifndef NB_HOST_TEST
+    thread_set_thread_name(current_thread(),"nezha-bb27");
+#endif
     printf("NEZHA27 BB stage=owners-wait result=%d\n",r);
     while((r=nezha_bb_owners_ready())==NB_PENDING&&now_ms()<deadline)IOSleep(10);
     if(r==NB_PENDING)r=NB_TIMEOUT;
     if(!r)r=setup();
     if(r){nezha_baseband_status=r;publish(r);printf("NEZHA27 BB stage=setup result=%d\n",r);thread_terminate(current_thread());return;}
     uint32_t stages[5]={~0u,~0u,~0u,~0u,~0u};unsigned last_second=0;
+    uint32_t bb_idle_ms=8u;
+#ifndef NB_HOST_TEST
+    (void)PE_parse_boot_argn("nezha-bb-idle-ms",&bb_idle_ms,sizeof bb_idle_ms);
+#endif
+    if(bb_idle_ms<1u)bb_idle_ms=1u; else if(bb_idle_ms>10u)bb_idle_ms=10u;
+    uint64_t last_activity=0;unsigned idle_ticks=0;
     for(;;){
         trace_stages(stages,NB_PENDING);
         r=nezha_bb_dispatch();if(!r)r=nb_baseband_poll(&nb_worker,now_ms());
@@ -106,7 +116,18 @@ static void worker(void *arg,wait_result_t reason)
         if(r<0){printf("NEZHA27 BB stage=worker-stop result=%d\n",r);break;}
         nb_bridge_poll();unsigned second=(unsigned)(now_ms()/1000);
         if(second!=last_second){last_second=second;if(!(second%10))nb_bridge_report(second);}
-        IOSleep(1);
+        const uint64_t activity=nb_worker.qrtr.rx_packets+nb_worker.qrtr.tx_packets+
+            nb_worker.tx_queued+nb_worker.ds_packets+nb_worker.mss.doorbells+
+            nb_worker.tftp.reads+nb_worker.tftp.writes+
+            (nb_worker.c.rmtfs?(nb_worker.c.rmtfs->reads+nb_worker.c.rmtfs->writes):0ull);
+        if(nb_worker.stage==NbBasebandModem && nb_worker.reported_online &&
+           nb_worker.tx_count==0 && activity==last_activity) {
+            if(idle_ticks<40u)idle_ticks++;
+        } else {
+            last_activity=activity;
+            idle_ticks=0u;
+        }
+        IOSleep(idle_ticks>=40u?bb_idle_ms:(idle_ticks>=10u?5u:1u));
     }
     thread_terminate(current_thread());
 }

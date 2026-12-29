@@ -6,24 +6,24 @@
 
 本仓库仅保留**最新已验证源码**。**严格不包含任何苹果二进制文件、不包含厂商专有固件 Blob、不包含任何 Apple ID / App Store 账号登录相关源码**。
 
-## 实机适配状态（`ios27-main-volkeys27-002` + `loader023`）
+## 实机适配状态（`ios27-main-net-unblock-002` + `loader027`）
 
 | 子系统 | 状态 | 说明 |
 | --- | --- | --- |
 | UEFI 与双系统 | `device-verified` | 纯源码 `uefi/nezhaPkg` + `NezhaPinnedBootDxe`（`PinnedUsbBringup.h` 冷启动 USB3 QMP/eUSB2 初始化）；钉住文件方案不改动任何安卓分区 |
-| CPU 与温控 | `device-verified` | SM8850 全 8 核在线、原生 arm64e PAC、`fast_pri` 超大核调度、完整 18 档频表、电池滞回温控梯 |
+| CPU 与温控 | `device-verified` | SM8850 全 8 核在线、原生 arm64e PAC、PSCI 1.1 OSI 簇休眠（`0x01000054`）、Canoe 6+2 WALT 调频、`fast_pri`（`fast_kern=0`）、静置功耗 `-90 mA`（`0.36 W`） |
 | 内存与存储 | `device-verified` | 13 GiB 可用内存映射、独立 SMMU 上下文隔离、只读验签 UFS 根卷、128 GiB 持久 APFS Data 钉住文件 |
-| GPU（Adreno 840） | `device-verified` | 纯原生 Metal V2（`AIR -> NIR -> IR3 -> Gen8 PM4`，零 Turnip/Vulkan）、硬件 GPU IRQ 332、ARM64 NEON 真彩色 `YCbCr -> RGBA8`、Safari WebGL 2.0、天气着色器与交互地图 |
+| GPU（Adreno 840） | `device-verified` | 纯原生 Metal V2（`AIR -> NIR -> IR3 -> Gen8 PM4`，零 Turnip/Vulkan）、硬件 GPU IRQ 332、`HWCG` + `160 MHz` 空闲降频、ARM64 NEON 真彩色 `YCbCr -> RGBA8`、Safari WebGL 2.0、天气着色器与交互地图 |
 | 触控与实体按键 | `device-verified` | 多点触控 HID + 独立内核 `NativeNezhaButtons` Consumer Control（`0x0c/0x01`）实体音量加/减与电源键，系统音量条与音频调节正常 |
-| 显示与灵动岛 | `device-verified` | SM8850 DPU 零拷贝硬件直通（`120.2 Hz` 扫描线 PLL）、横屏控制中心液态玻璃方向修复、亮度与 ALS、`iPhone19,3` 真灵动岛动态展开/横屏自动隐藏/截屏排除 |
+| 显示与灵动岛 | `device-verified` | SM8850 DPU 零拷贝硬件直通（`120.2 Hz` 扫描线 PLL）、横屏控制中心液态玻璃方向修复、亮度与 ALS、`iPhone19,3`（`ZP/A`）真灵动岛动态展开/横屏自动隐藏/截屏排除 |
 | 桌面小组件与图标缓存 | `device-verified` | `.csstore` 与 `IconsCache` 跨重启自愈持久（`0` 缺失单元、`0` 图标重渲、损坏 `.app/` 插件 `301 -> 0`）、桌面小组件与天气交互空气质量地图可用 |
 | 硬件编解码（Iris VPU 4.0） | `device-verified` | H.264/HEVC 硬件解码（`AVD`/`HEVCH8`）+ 录屏 HEVC 硬件编码（`7/7` 硅片自检通过） |
 | 相机（`Camera 186`） | `device-verified` | Metal Compute ISP（零 CPU 回退）、后置三摄 `0.6×` JN5 / `1×` OVX10500U / `3.2×` HPE + 前摄 `OV50M`、`AK7316`/`SEM1218S` 对焦、`PMH0101` 闪光灯与 10 档手电筒 |
-| Wi-Fi 7（`WCN7860`） | `device-verified` | Linux v7.0.14 `ath12k` Peach HW2.0，2.4/5 GHz 160 MHz 802.11be MCS 13（`2882.3 Mbps` PHY，实测局域网上行 `827.5 Mbps` / 下行 `439.3 Mbps`） |
+| Wi-Fi 7（`WCN7860`）与应用联网 | `device-verified` | Linux v7.0.14 `ath12k` Peach HW2.0，2.4/5 GHz 160 MHz 802.11be MCS 13（`2882.3 Mbps` PHY，局域网上行 `827.5` / 下行 `439.3 Mbps`）、`8 ms` 空闲轮询 + `STA PS`、`NezhaNetHeal`（`ZP/A` 与 `CommCenter` 解禁） |
 | 蜂窝基带 | `device-verified` | SM8850 QRTR/QMI/IPA 桥接：双卡双向 VoLTE 语音、短信与蜂窝数据 |
-| 音频 | `device-verified` | AudioReach DSP + TAS 功放：外放、听筒与麦克风真实 PCM 采集 |
+| 音频 | `device-verified` | AudioReach DSP + TAS 功放：外放、听筒、麦克风真实 PCM 采集、静音快路径（`slot_zero_clean`）与 `8 ms` 空闲退避 |
 | 蓝牙与定位 | `device-verified` | WCN7860 GENI UART 蓝牙（`3.2 Mbps`）与 QMI LOC GNSS（`NezhaLocation`） |
-| 传感器、震动与电源 | `device-verified` | `LSM6DSV` CoreMotion + `TCS3760` 距离（传感器测试 App 仅手动启动）、`HAP530` 震动、`SC8585` 4:1 快充 + PMIC/ADC/SPMIv8 |
+| 传感器、震动与电源 | `device-verified` | `LSM6DSV` CoreMotion（`5 Hz` 空闲降频 + `50 ms` 陀螺仪 FIFO）+ `TCS3760` 距离（测试 App 仅手动启动）、`HAP530` 震动、`SC8585` 4:1 快充 + `10 s` `IOPMPowerSource` 去重 |
 | 安全与 VPN | `device-verified` | `SoftwareAES` `0x8a4` 选择器（根治开机后 `AppleImage4` panic）、`AppleKeyStoreState`、`NezhaMiniAcm`（支持第三方 VPN 配置保存与连接） |
 
 
@@ -39,7 +39,7 @@
 
 - `board.toml`、`porting.toml`、`feeds.toml`、`unixnu.lock`、`local.toml.example`、`proprietary-files.txt`
 - `configs/`、`dts/`、`soc/`、`patches/`、`package/`、`components/`
-- `drivers/` — `Adreno840`、`NativeMetalA840`、`IrisVideoDecoders`、`NezhaCamera27`、`NezhaCameraLS27`、`NezhaIsland27`、`NezhaLocation`、`GopFramebuffer`、`RamBlock`、`ShengUfs`、`QcomXnuUsbDebug`、`SoftwareAES`
+- `drivers/` — `Adreno840`、`NativeMetalA840`、`IrisVideoDecoders`、`NezhaCamera27`、`NezhaCameraLS27`、`NezhaIsland27`、`NezhaNetHeal`、`NezhaLocation`、`GopFramebuffer`、`RamBlock`、`ShengUfs`、`QcomXnuUsbDebug`、`SoftwareAES`
 - `uefi/` — 纯源码 `nezhaPkg`（含 `NezhaPinnedBootDxe` 与 `PinnedUsbBringup.h`）及安卓端 `dualboot/nezha_ios_switch.c`
 - `scripts/`（含 `scripts/package.sh`）、`tests/`、`tools/`（含 `tools/pinfile/`）、`docs/`（[ARCHITECTURE.md](docs/ARCHITECTURE.md)、[DUALBOOT.md](docs/DUALBOOT.md)、[HARDWARE-VERIFICATION.md](docs/HARDWARE-VERIFICATION.md)）
 

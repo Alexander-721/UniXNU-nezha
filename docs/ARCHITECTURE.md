@@ -10,7 +10,7 @@
 | `patches/` | Ordered XNU kernel patch series (`patches/xnu-12377/` for iOS 27, `patches/xnu/` for iPadOS 17) and framework adapters (`patches/framework/`) |
 | `package/` | Board-owned XNU kernel packages (`kits/nezha`): Wi-Fi 7 (`NezhaAth12k`), Audio (`audio27`), Baseband (`baseband27`), Bluetooth (`bluetooth27`), Camera (`camera`), CPU/Thermal (`cpu`), GNSS (`gnss27`), GPU/DPU (`gpu`), Haptics (`haptics27`), Touch/Buttons (`nezha27-input`), Iris VPU 4.0 (`iris_vpu4`), Power/SC8585 (`power27`), Sensors (`sensors`), ALS/Backlight (`als`, `backlight`), MiniACM (`NezhaMiniAcm.*`), SourceStorage |
 | `components/` | Board-adapted component overlays (`AppleKeyStoreState`, `PaganiHaptics`, `QcaBluetooth`, `QcomSscSensors`, `SoftwareAES`, `sm8850`) |
-| `drivers/` | Board-owned kernel and userspace driver sources: `Adreno840` (KMD), `NativeMetalA840` (Pure-Native Metal V2 UMD), `IrisVideoDecoders` (AVD/HEVCH8), `NezhaCamera27` (Camera 186 + Metal Compute ISP), `NezhaCameraLS27` (LaunchServices `.csstore` & icon cache persistence), `NezhaIsland27` (Dynamic Island UI), `NezhaLocation`, plus board-adapted `GopFramebuffer`, `RamBlock`, `ShengUfs`, `QcomXnuUsbDebug`, `SoftwareAES` |
+| `drivers/` | Board-owned kernel and userspace driver sources: `Adreno840` (KMD), `NativeMetalA840` (Pure-Native Metal V2 UMD), `IrisVideoDecoders` (AVD/HEVCH8), `NezhaCamera27` (Camera 186 + Metal Compute ISP), `NezhaCameraLS27` (LaunchServices `.csstore` & icon cache persistence), `NezhaIsland27` (Dynamic Island UI), `NezhaNetHeal` (GreenTea `CH/A -> ZP/A` & `CommCenter` app network unblocker), `NezhaLocation`, plus board-adapted `GopFramebuffer`, `RamBlock`, `ShengUfs`, `QcomXnuUsbDebug`, `SoftwareAES` |
 | `uefi/` | Source-only Mu-Silicium `nezhaPkg` (`BootShim`, SEC, GOP, Keys, BDS, `NezhaPinnedBootDxe` with `PinnedUsbBringup.h`) and Android-side `nezha_ios_switch.c` |
 | `scripts/`, `tests/`, `tools/` | Build/verification/ADT/packaging scripts (`scripts/package.sh`), host unit tests, and `pinfile` C source |
 
@@ -32,7 +32,7 @@
 
 ### 4. System Experience & Desktop Stability
 - **LaunchServices & Widgets (`drivers/NezhaCameraLS27/`)**: Stabilizes `.csstore` and `IconsCache` persistence across reboots on union/bindfs system volumes, eliminating broken built-in `.app/` plugin entries so Home Screen widgets and Settings icons load cleanly without re-rendering.
-- **Dynamic Island (`drivers/NezhaIsland27/`)**: Provides Dynamic Island aperture layout, 62 pt corner geometry, landscape/fullscreen auto-hide, and capture exclusion when running with `iPhone19,3` ADT presentation.
+- **Dynamic Island (`drivers/NezhaIsland27/`) & Network Policy Heal (`drivers/NezhaNetHeal/`)**: Provides Dynamic Island aperture layout, 62 pt corner geometry, landscape/fullscreen auto-hide, and capture exclusion under `iPhone19,3` (`ZP/A`) ADT presentation, plus one-shot `MobileGestalt` GreenTea refresh and `CommCenter` `kCUPolicySet` unblocking while preserving Dynamic Island `CacheExtra`.
 - **Minimal ACM (`package/NezhaMiniAcm.cpp`)**: Lightweight `AppleCredentialManager` IOKit stand-in (`sheng-aks-sls=3`) enabling `LocalAuthentication` / `nehelper` VPN configuration without Apple SEP hardware.
 
 ## High-Level Note on Apple Account & App Store Compatibility (No Source Included)
