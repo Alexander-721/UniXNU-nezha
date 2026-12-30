@@ -6,18 +6,18 @@
 
 本仓库仅保留**最新已验证源码**。**严格不包含任何苹果二进制文件、不包含厂商专有固件 Blob、不包含任何 Apple ID / App Store 账号登录相关源码**。
 
-## 实机适配状态（`ios27-main-net-unblock-002` + `loader027`）
+## 实机适配状态（`ios27-main-heic-enc-005` + `loader028`）
 
 | 子系统 | 状态 | 说明 |
 | --- | --- | --- |
 | UEFI 与双系统 | `device-verified` | 纯源码 `uefi/nezhaPkg` + `NezhaPinnedBootDxe`（`PinnedUsbBringup.h` 冷启动 USB3 QMP/eUSB2 初始化）；钉住文件方案不改动任何安卓分区 |
 | CPU 与温控 | `device-verified` | SM8850 全 8 核在线、原生 arm64e PAC、PSCI 1.1 OSI 簇休眠（`0x01000054`）、Canoe 6+2 WALT 调频、`fast_pri`（`fast_kern=0`）、静置功耗 `-90 mA`（`0.36 W`） |
 | 内存与存储 | `device-verified` | 13 GiB 可用内存映射、独立 SMMU 上下文隔离、只读验签 UFS 根卷、128 GiB 持久 APFS Data 钉住文件 |
-| GPU（Adreno 840） | `device-verified` | 纯原生 Metal V2（`AIR -> NIR -> IR3 -> Gen8 PM4`，零 Turnip/Vulkan）、硬件 GPU IRQ 332、`HWCG` + `160 MHz` 空闲降频、ARM64 NEON 真彩色 `YCbCr -> RGBA8`、Safari WebGL 2.0、天气着色器与交互地图 |
+| GPU（Adreno 840） | `device-verified` | 纯原生 Metal V2（`AIR -> NIR -> IR3 -> Gen8 PM4`，零 Turnip/Vulkan）、硬件 GPU IRQ 332、`HWCG` + `160 MHz` 空闲降频、ARM64 NEON 真彩色 `YCbCr -> RGBA8`、不限长 `MTLB` 函数名（`full_name`）与 iOS `super-XPC` DAG 拼接（相册实况循环真彩无绿屏）、Safari WebGL 2.0、天气着色器与交互地图 |
 | 触控与实体按键 | `device-verified` | 多点触控 HID + 独立内核 `NativeNezhaButtons` Consumer Control（`0x0c/0x01`）实体音量加/减与电源键，系统音量条与音频调节正常 |
 | 显示与灵动岛 | `device-verified` | SM8850 DPU 零拷贝硬件直通（`120.2 Hz` 扫描线 PLL）、横屏控制中心液态玻璃方向修复、亮度与 ALS、`iPhone19,3`（`ZP/A`）真灵动岛动态展开/横屏自动隐藏/截屏排除 |
 | 桌面小组件与图标缓存 | `device-verified` | `.csstore` 与 `IconsCache` 跨重启自愈持久（`0` 缺失单元、`0` 图标重渲、损坏 `.app/` 插件 `301 -> 0`）、桌面小组件与天气交互空气质量地图可用 |
-| 硬件编解码（Iris VPU 4.0） | `device-verified` | H.264/HEVC 硬件解码（`AVD`/`HEVCH8`）+ 录屏 HEVC 硬件编码（`7/7` 硅片自检通过） |
+| 硬件编解码（Iris VPU 4.0） | `device-verified` | H.264/HEVC 硬件解码（`AVD`/`HEVCH8`，drain 期持续补给 `PORT_RAW` 根治实况循环第 2 轮卡死）+ HEVC 硬件编码（`7/7` 自检、零拷贝编码 D-cache 刷新）+ 系统级 HEIC 编码插件（`H264H7.videoencoder`，微信存图正常） |
 | 相机（`Camera 186`） | `device-verified` | Metal Compute ISP（零 CPU 回退）、后置三摄 `0.6×` JN5 / `1×` OVX10500U / `3.2×` HPE + 前摄 `OV50M`、`AK7316`/`SEM1218S` 对焦、`PMH0101` 闪光灯与 10 档手电筒 |
 | Wi-Fi 7（`WCN7860`）与应用联网 | `device-verified` | Linux v7.0.14 `ath12k` Peach HW2.0，2.4/5 GHz 160 MHz 802.11be MCS 13（`2882.3 Mbps` PHY，局域网上行 `827.5` / 下行 `439.3 Mbps`）、`8 ms` 空闲轮询 + `STA PS`、`NezhaNetHeal`（`ZP/A` 与 `CommCenter` 解禁） |
 | 蜂窝基带 | `device-verified` | SM8850 QRTR/QMI/IPA 桥接：双卡双向 VoLTE 语音、短信与蜂窝数据 |
