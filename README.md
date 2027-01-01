@@ -73,6 +73,27 @@ fastboot boot boot.img
 
 See [docs/DUALBOOT.md](docs/DUALBOOT.md) for the pinned-file storage layout and optional inactive-slot (`boot_b`) loader workflow.
 
+### iOS 27 (24A446) Framework Patches, Linux Root Policy & TrustCache Tools
+
+1. **Pinned Format 2 UniXNU core & framework patches**: see [patches/framework/EXACT_BASE_REVISIONS.txt](patches/framework/EXACT_BASE_REVISIONS.txt) for the exact `UniXNU/UniXNU@88604d01` commit, submodule gitlinks, and patch order (`patches/framework/framework.patch` and `patches/framework/native017-userlog.patch`).
+2. **Linux standalone iOS 27 (`iPhone14,4` / `24A446`) root policy generator** (`tools/vroot/` — Python 3.10+ & OpenSSL CLI, no macOS required):
+
+```sh
+python3 tools/vroot/make_ios27_vroot_bundle.py --gen-key \
+  --private-key ./owner-priv.pem --public-key ./owner-pub.pem
+python3 tools/vroot/make_ios27_vroot_bundle.py \
+  --private-key ./owner-priv.pem --public-key ./owner-pub.pem \
+  --os-image /path/to/OS.dmg --systemos-image /path/to/SystemOS.dmg --out-dir ./vroot-out
+```
+
+3. **Standalone userland TrustCache v2 scanner & merger** (`tools/trustcache/build_trustcache.py`):
+
+```sh
+python3 tools/trustcache/build_trustcache.py scan --dir /path/to/userland --out-dir ./tc-out
+python3 tools/trustcache/build_trustcache.py append \
+  --base /path/to/kernel.macho.trustcache --cdhashes ./tc-out/cdhashes.json --out ./kernel.macho.trustcache.new
+```
+
 ## References & License
 
 - [UniXNU Documentation](https://unixnu.com/) · [Device Repository Spec](https://unixnu.com/porting/device-repository) · [Porting Records](https://unixnu.com/porting/records)

@@ -1,0 +1,27 @@
+=== UniXNU Format 2 Base Revisions (matches framework.patch + native017-userlog.patch) ===
+UniXNU/UniXNU           : 88604d01c191727bf4b4113269b3a9518bb730d3
+  Apply order on UniXNU@88604d01:
+    1) git apply --index framework.patch
+    2) git apply --index --include=scripts/build-qcom-usb-debug.py native017-userlog.patch
+
+Exact UniXNU Submodule / Component Commits (88604d01 gitlinks):
+  drivers/ArmCpu          : https://github.com/UniXNU/ArmCpu.git           @ 4bd3230f48121e47a0badb4ea2d1674715ba2197
+  drivers/ArmDTPlatform   : https://github.com/UniXNU/ArmDTPlatform.git    @ 417ff95d6a6e8607ddea9309ec45c3bfd4a67c60
+  drivers/VirtioMmioBlock : https://github.com/UniXNU/VirtioMmioBlock.git  @ f4dfce679d429aef5487d8c88880ecd2f6573fd4
+  kits/VerifiedRoot       : https://github.com/UniXNU/VerifiedRoot.git     @ ed368a8d4451f8670228f9025f1b45479509c789
+  kits/ArmSmmu4K          : https://github.com/UniXNU/ArmSmmu4K.git        @ 1811b6d1a398ce0cab4e6143b610610f6ea59067
+  kits/AdrenoPM4          : https://github.com/UniXNU/AdrenoPM4.git        @ 282606b528b2595bc4274ea7490b62b323f35a5f
+  kits/AdrenoFirmware     : https://github.com/UniXNU/AdrenoFirmware.git   @ 20ad3d7aca14bd46aecab6335c780f5413fa054b
+  kits/XnuPrelink         : https://github.com/UniXNU/XnuPrelink.git       @ 2b39ff73dc4d49ad64e349c711ca4aa8d1dd64ea
+  drivers/QcomXnuUsbDebug : https://github.com/xiaoleGun/QcomXnuUsbDebug   @ 0a2daefa3f51e3eeeb7fa926f47607d9ac486148 (+ native017-userlog.patch)
+
+Exact Apple OSS / Crypto Reference Tags:
+  xnu                     : xnu-12377.121.6              (ac9718fb1af618d5ce8678d0dc6e8a58f252216f)
+  TrustCache headers      : xnu-8796.101.5
+  AvailabilityVersions    : AvailabilityVersions-157.2   (149b1777f3e8c2133042d8e188f72e3adf6a7110)
+  libplatform             : libplatform-375.120.2        (b7ed7cf5cf7dd12b98672435db2225a860f199d8)
+  libdispatch             : libdispatch-1542.100.32      (701f4d1a24ae9c6863901bbbb22624b7d1b87321)
+  libpthread              : libpthread-539.100.4         (1f4f5265b319111142f1bf3a27d4484ef5a98314)
+  IOStorageFamily         : IOStorageFamily-337.100.1    (7edb88fbae296fb7c8ce2f64e115e116e566d51c)
+  IOHIDFamily             : IOHIDFamily-2238.120.5       (e31e90a24c27ad6cbe981650d12a1a4124065b03)
+  corecrypto-2023         : https://github.com/ONLYA/corecrypto-2023.git @ 11fba65b12d8830630e248dfa8344caf8b065f26

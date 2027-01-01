@@ -73,6 +73,27 @@ fastboot boot boot.img
 
 关于钉住文件双系统与可选非活动槽位（`boot_b`）引导，请参阅 [docs/DUALBOOT.md](docs/DUALBOOT.md)。
 
+### iOS 27（24A446）框架补丁、Linux 根策略与用户态 TrustCache 工具
+
+1. **旧架构 Format 2 精确基线与框架补丁**：见 [patches/framework/EXACT_BASE_REVISIONS.txt](patches/framework/EXACT_BASE_REVISIONS.txt)，列明 `UniXNU/UniXNU@88604d01` 基线、全部子模块精确 commit 与 `patches/framework/framework.patch` / `native017-userlog.patch` 应用顺序。
+2. **纯 Linux 独立 iOS 27（`iPhone14,4` / `24A446`）根策略（`.vroot` + `VROOTB01`）生成工具**（`tools/vroot/`，仅需 Python 3.10+ 与 OpenSSL，无需 macOS）：
+
+```sh
+python3 tools/vroot/make_ios27_vroot_bundle.py --gen-key \
+  --private-key ./owner-priv.pem --public-key ./owner-pub.pem
+python3 tools/vroot/make_ios27_vroot_bundle.py \
+  --private-key ./owner-priv.pem --public-key ./owner-pub.pem \
+  --os-image /path/to/OS.dmg --systemos-image /path/to/SystemOS.dmg --out-dir ./vroot-out
+```
+
+3. **独立用户态 TrustCache v2 扫描与合并工具**（`tools/trustcache/build_trustcache.py`，支持 `scan` / `append` / `pack`）：
+
+```sh
+python3 tools/trustcache/build_trustcache.py scan --dir /path/to/userland --out-dir ./tc-out
+python3 tools/trustcache/build_trustcache.py append \
+  --base /path/to/kernel.macho.trustcache --cdhashes ./tc-out/cdhashes.json --out ./kernel.macho.trustcache.new
+```
+
 ## 致谢与许可
 
 - [UniXNU 文档站](https://unixnu.com/zh/) · [设备仓库规范](https://unixnu.com/zh/porting/device-repository) · [设备适配记录](https://unixnu.com/zh/porting/records)
