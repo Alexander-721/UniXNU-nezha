@@ -48,7 +48,7 @@ static const char lite_jobs[]=
 // Wi-Fi023 uses the original Sharing error fallback; retain its service
 // isolation and launch compatibility together with Bluetooth024 and ALS017.
 // Keep the loader line bounded and its normal explicit override precedence.
-char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disable-jobs=com.apple.cameracaptured,com.apple.CommCenter,com.apple.sharingd sched_preemption_disable_debug_mode=1 interrupt-masked-debug-mode=1 sheng-smp=1 armcpu-self-ipi=1 armcpu-spi-ipi=0 armcpu-edge=1 -enable_kprintf_spam nezha-gpu=1 sheng-vsync=120 sheng-vsync-fixed=1 nezha-cpufreq=3 nezha-thermal=1 aa27-input=1 nezha-icon-memory=1 nezha_wifi=1 nezha-bluetooth=1 log-bluetooth=2 sheng-no-lc=1 na=2 btlog=6e867a03861204a13d2436890557d50b1433334c";
+char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 sheng-disable-jobs=com.apple.cameracaptured,com.apple.CommCenter,com.apple.sharingd sched_preemption_disable_debug_mode=1 interrupt-masked-debug-mode=1 sheng-smp=1 armcpu-self-ipi=1 armcpu-spi-ipi=0 armcpu-edge=1 -enable_kprintf_spam nezha-gpu=1 sheng-vsync=120 sheng-vsync-fixed=1 nezha-cpufreq=3 nezha-thermal=1 aa27-input=1 nezha-icon-memory=1 nezha_wifi=1 nezha-bluetooth=1 log-bluetooth=2 no-lc=1 na=2 btlog=6e867a03861204a13d2436890557d50b1433334c";
 static const char nezha_idle_trim_jobs[]="com.apple.lskdd,com.apple.prngseedd";
 static char policy[2048],jobs[200];
 volatile int sheng_watchdog_policy_status=-1;

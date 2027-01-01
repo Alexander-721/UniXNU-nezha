@@ -1,4 +1,3 @@
-import os
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """n5-metal: the staged AGXAccelerator (UniXNU drivers/Adreno740/NativeAdrenoAccelerator.cpp, ae68700) for nezha.
@@ -12,6 +11,7 @@ data-a-live's AGXDeviceUserClient (same open type 0x4147 and NTNL tunnel as upst
 build/nezha-gpu/accelerator/{NativeAdrenoAccelerator.late.o,original-bindings.o}; nezha-gpu.py archives them.
 """
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -19,7 +19,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/nezha-gpu/accelerator'
-FW = Path(os.environ.get('UNIXNU_DIR', '../UniXNU'))   # drivers/Adreno740, AdrenoMetal, scripts/data are not linked into the tree
+FW = Path(os.environ.get('UNIXNU_ROOT', './external/unixnu'))   # drivers/Adreno740, AdrenoMetal, scripts/data are not linked into the tree
 sys.path.insert(0, str(ROOT / 'kits/XnuPrelink'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 from native_prelink import macho  # noqa: E402

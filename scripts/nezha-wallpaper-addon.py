@@ -4,7 +4,7 @@
   nezha-wallpaper-addon.py [--root IMG] [--merge BASE.ngpu] OUTPUT.ngpu
 
 Runs on Linux: the OS volume is read with pyfsapfs (libfsapfs-python) and the HEIC layers are decoded with pillow-heif, so it needs
-the venv ${UNIXNU_APFS_VENV:-./.venv-apfs} (pip install libfsapfs-python pillow pillow-heif). The output is Apple-derived: keep it in
+the venv ./tmp/apfsvenv (pip install libfsapfs-python pillow pillow-heif). The output is Apple-derived: keep it in
 private/, never in Git.
 
 Files (all below /private/var/ngpu, mounted by the kernel with sheng-gpu-addon=1):

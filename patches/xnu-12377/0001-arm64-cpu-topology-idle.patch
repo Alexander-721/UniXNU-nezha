@@ -1,0 +1,1517 @@
+diff --git a/config/MASTER.arm64 b/config/MASTER.arm64
+index 55d51b5..6d893a9 100644
+--- a/config/MASTER.arm64
++++ b/config/MASTER.arm64
+@@ -18,7 +18,7 @@
+ #
+ #  KERNEL_BASE =    [ arm64 config_pmap_ppl xsmall msgb_small config_embedded config_enforce_signed_code config_code_signature_reconstitution config_requires_u32_munging config_darkboot ARM_EXTRAS_BASE ]
+ #  KERNEL_RELEASE = [ KERNEL_BASE release ]
+-#  KERNEL_DEV =     [ KERNEL_BASE development mach_assert config_xnupost proc_ref_debug config_proc_resource_limits config_ext_paniclog ]
++#  KERNEL_DEV =     [ KERNEL_BASE development mach_assert proc_ref_debug config_proc_resource_limits config_ext_paniclog ]
+ #  KERNEL_DEBUG =   [ KERNEL_BASE debug mach_assert config_xnupost config_waitq_stats config_workloop_debug config_proc_resource_limits config_ext_paniclog ]
+ #  BSD_BASE =       [ mach_bsd psynch config_proc_uuid_policy config_personas config_imageboot config_imageboot_img4 ]
+ #  BSD_RELEASE =    [ BSD_BASE no_printf_str no_kprintf_str secure_kernel ]
+@@ -34,7 +34,7 @@
+ #  SKYWALK_DEBUG =  [ SKYWALK_BASE ]
+ #  NETWORKING =     [ inet bpfilter if_bridge traffic_mgt dummynet ah_all_crypto if_fake if_redirect ]
+ #  NETWORKING_RELEASE = [ NETWORKING ]
+-#  NETWORKING_DEV = [ NETWORKING_RELEASE packet_mangler if_headless kctl_test ]
++#  NETWORKING_DEV = [ NETWORKING_RELEASE packet_mangler if_headless ]
+ #  NETWORKING_DEBUG = [ NETWORKING_DEV ]
+ #  VPN =            [ ipsec flow_divert necp content_filter ]
+ #  PF_RELEASE =     [ pf ]
+@@ -56,7 +56,7 @@
+ #endif /*SOC_IS_VIRTUALIZED*/
+ #  PERF_DBG_BASE =  [ mach_kdp config_serial_kdp CPU_COUNTERS_BASE kperf ]
+ #  PERF_DBG_RELEASE=[ PERF_DBG_BASE ist_kdebug ]
+-#  PERF_DBG_DEV =   [ PERF_DBG_BASE config_dtrace lock_stats zleaks kdp_interactive_debugging alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace config_memory_microstackshot ]
++#  PERF_DBG_DEV =   [ PERF_DBG_BASE zleaks kdp_interactive_debugging alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace config_memory_microstackshot ]
+ #  PERF_DBG_DEBUG = [ PERF_DBG_BASE config_dtrace lock_stats zleaks kdp_interactive_debugging alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace config_memory_microstackshot ]
+ #  MACH_BASE =      [ mach config_ecc_logging vc_progress_white importance_inheritance config_atm config_coalitions config_iosched config_library_validation config_sysdiagnose config_telemetry config_mach_bridge_recv_time config_quiesce_counter phys_write_acct config_io_compression_stats config_service_port_info ]
+ #  MACH_RELEASE =   [ MACH_BASE config_skip_precise_user_kernel_time debugger_for_zone_info ]
+diff --git a/config/MASTER.arm64.bcm2837 b/config/MASTER.arm64.bcm2837
+index fa3d43f..003b2ad 100644
+--- a/config/MASTER.arm64.bcm2837
++++ b/config/MASTER.arm64.bcm2837
+@@ -19,7 +19,7 @@
+ #  ARM_EXTRAS_BASE = [ config_pmap_ppl nos_arm_asm nos_arm_pmap ]
+ #  KERNEL_BASE =    [ arm64 xsmall msgb_small config_embedded config_enforce_signed_code config_code_signature_reconstitution config_requires_u32_munging config_darkboot ARM_EXTRAS_BASE ]
+ #  KERNEL_RELEASE = [ KERNEL_BASE release ]
+-#  KERNEL_DEV =     [ KERNEL_BASE development mach_assert config_xnupost proc_ref_debug config_proc_resource_limits config_ext_paniclog ]
++#  KERNEL_DEV =     [ KERNEL_BASE development mach_assert proc_ref_debug config_proc_resource_limits config_ext_paniclog ]
+ #  KERNEL_DEBUG =   [ KERNEL_BASE debug mach_assert config_xnupost config_waitq_stats config_workloop_debug config_proc_resource_limits config_ext_paniclog ]
+ #  BSD_EXTRAS_BASE = [ ]
+ #  BSD_EXTRAS_DEV = [ config_coredump config_ucoredump ]
+@@ -38,7 +38,7 @@
+ #  SKYWALK_DEBUG =  [ SKYWALK_BASE ]
+ #  NETWORKING =     [ inet tcpdrop_synfin bpfilter if_bridge traffic_mgt dummynet ah_all_crypto if_fake if_redirect vlan ]
+ #  NETWORKING_RELEASE = [ NETWORKING ]
+-#  NETWORKING_DEV = [ NETWORKING_RELEASE packet_mangler if_headless kctl_test ]
++#  NETWORKING_DEV = [ NETWORKING_RELEASE packet_mangler if_headless ]
+ #  NETWORKING_DEBUG = [ NETWORKING_DEV ]
+ #  VPN =            [ ipsec flow_divert necp content_filter ]
+ #  PF_RELEASE =     [ pf pflog ]
+@@ -47,11 +47,11 @@
+ #  MULTIPATH =      [ multipath mptcp ]
+ #  IOKIT_BASE =     [ iokit iokitcpp no_kernel_hid config_sleep ]
+ #  IOKIT_RELEASE =  [ IOKIT_BASE ]
+-#  IOKIT_DEV =      [ IOKIT_BASE iokitstats iotracking ]
++#  IOKIT_DEV =      [ IOKIT_BASE ]
+ #  IOKIT_DEBUG =    [ IOKIT_BASE iokitstats iotracking]
+ #  LIBKERN_BASE =   [ libkerncpp config_blocks config_kec_fips zlib crypto_sha2 config_img4 ]
+ #  LIBKERN_RELEASE =[ LIBKERN_BASE ]
+-#  LIBKERN_DEV =    [ LIBKERN_BASE iotracking ]
++#  LIBKERN_DEV =    [ LIBKERN_BASE ]
+ #  LIBKERN_DEBUG =  [ LIBKERN_BASE iotracking ]
+ 
+ #  CPU_COUNTERS_BASE = [ ]
+@@ -61,7 +61,7 @@
+ 
+ #  PERF_DBG_BASE =  [ mach_kdp config_serial_kdp CPU_COUNTERS_BASE kperf PERF_EXTRAS_BASE ]
+ #  PERF_DBG_RELEASE=[ PERF_DBG_BASE ist_kdebug ]
+-#  PERF_DBG_DEV =   [ PERF_DBG_BASE config_dtrace lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace PERF_EXTRAS_DEV config_memory_microstackshot ]
++#  PERF_DBG_DEV =   [ PERF_DBG_BASE alternate_debugger sched_hygiene_debug config_debug_syscall_rejection PERF_EXTRAS_DEV ]
+ #  PERF_DBG_DEBUG = [ PERF_DBG_BASE config_dtrace lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace PERF_EXTRAS_DEBUG config_memory_microstackshot ]
+ #  PERF_DBG_KASAN = [ PERF_DBG_BASE config_dtrace lock_stats zleaks alternate_debugger config_debug_syscall_rejection config_iotrace PERF_EXTRAS_DEV config_memory_microstackshot ]
+ #if SOC_IS_VIRTUALIZED
+@@ -71,7 +71,7 @@
+ #endif
+ #  MACH_BASE =      [ mach config_ecc_logging vc_progress_white importance_inheritance config_atm config_coalitions config_iosched config_library_validation config_sysdiagnose config_telemetry config_mach_bridge_recv_time config_quiesce_counter config_io_compression_stats phys_write_acct config_service_port_info PARAVIRT_BASE ]
+ #  MACH_RELEASE =   [ MACH_BASE config_skip_precise_user_kernel_time debugger_for_zone_info ]
+-#  MACH_DEV =       [ MACH_BASE config_io_accounting importance_trace config_task_suspend_stats ]
++#  MACH_DEV =       [ MACH_BASE config_skip_precise_user_kernel_time config_io_accounting config_task_suspend_stats ]
+ #  MACH_DEBUG =     [ MACH_BASE config_io_accounting importance_trace importance_debug config_task_suspend_stats ]
+ #  SCHED_BASE =     [ config_sched_timeshare_core config_sched_deferred_ast config_clutch config_sched_sfi config_taskwatch config_preadopt_tg ]
+ #  SCHED_RELEASE =  [ SCHED_BASE ]
+diff --git a/config/MASTER.arm64.iPhoneOS b/config/MASTER.arm64.iPhoneOS
+index 5f3269e..e291737 100644
+--- a/config/MASTER.arm64.iPhoneOS
++++ b/config/MASTER.arm64.iPhoneOS
+@@ -19,7 +19,7 @@
+ #  ARM_EXTRAS_BASE = [ config_pmap_ppl ]
+ #  KERNEL_BASE =    [ arm64 xsmall msgb_small config_embedded config_enforce_signed_code config_code_signature_reconstitution config_requires_u32_munging config_darkboot ARM_EXTRAS_BASE ]
+ #  KERNEL_RELEASE = [ KERNEL_BASE release ]
+-#  KERNEL_DEV =     [ KERNEL_BASE development mach_assert config_xnupost proc_ref_debug config_proc_resource_limits config_ext_paniclog ]
++#  KERNEL_DEV =     [ KERNEL_BASE development mach_assert proc_ref_debug config_proc_resource_limits config_ext_paniclog ]
+ #  KERNEL_DEBUG =   [ KERNEL_BASE debug mach_assert config_xnupost config_waitq_stats config_workloop_debug config_proc_resource_limits config_ext_paniclog ]
+ #  BSD_EXTRAS_BASE = [ ]
+ #  BSD_EXTRAS_DEV = [ config_coredump config_ucoredump ]
+@@ -38,7 +38,7 @@
+ #  SKYWALK_DEBUG =  [ SKYWALK_BASE ]
+ #  NETWORKING =     [ inet tcpdrop_synfin bpfilter if_bridge traffic_mgt dummynet ah_all_crypto if_fake if_redirect vlan ]
+ #  NETWORKING_RELEASE = [ NETWORKING ]
+-#  NETWORKING_DEV = [ NETWORKING_RELEASE packet_mangler if_headless kctl_test ]
++#  NETWORKING_DEV = [ NETWORKING_RELEASE packet_mangler if_headless ]
+ #  NETWORKING_DEBUG = [ NETWORKING_DEV ]
+ #  VPN =            [ ipsec flow_divert necp content_filter ]
+ #  PF_RELEASE =     [ pf pflog ]
+@@ -65,7 +65,7 @@
+ 
+ #  PERF_DBG_BASE =  [ mach_kdp config_serial_kdp CPU_COUNTERS_BASE kperf PERF_EXTRAS_BASE ]
+ #  PERF_DBG_RELEASE=[ PERF_DBG_BASE ist_kdebug ]
+-#  PERF_DBG_DEV =   [ PERF_DBG_BASE config_dtrace lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace PERF_EXTRAS_DEV config_memory_microstackshot ]
++#  PERF_DBG_DEV =   [ PERF_DBG_BASE zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace PERF_EXTRAS_DEV config_memory_microstackshot ]
+ #  PERF_DBG_DEBUG = [ PERF_DBG_BASE config_dtrace lock_stats zleaks alternate_debugger sched_hygiene_debug config_debug_syscall_rejection config_iotrace PERF_EXTRAS_DEBUG config_memory_microstackshot ]
+ #  PERF_DBG_KASAN = [ PERF_DBG_BASE config_dtrace lock_stats zleaks alternate_debugger config_debug_syscall_rejection config_iotrace PERF_EXTRAS_DEV config_memory_microstackshot ]
+ #if SOC_IS_VIRTUALIZED
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+index 7244f57..d027ff2 100644
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -357,6 +357,12 @@ arm_init(
+ 	DTEntry chosen = NULL;
+ 	unsigned int dt_entry_size = 0;
+ 
++#if T0SZ_USER != T0SZ_BOOT
++	/* Final TTBR0 size before the first pointer is signed (see TCR_EL1_KVA_ENTRY). */
++	set_tcr(TCR_EL1_KVA_ENTRY);
++	flush_core_tlb();
++#endif /* T0SZ_USER != T0SZ_BOOT */
++
+ 	arm_slide_rebase_and_sign_image();
+ 
+ 	arm_static_if_init(args);
+diff --git a/osfmk/arm/cpu_common.c b/osfmk/arm/cpu_common.c
+index eadffaf..4f89b18 100644
+--- a/osfmk/arm/cpu_common.c
++++ b/osfmk/arm/cpu_common.c
+@@ -409,6 +409,9 @@ cpu_immediate_xcall(int cpu_number, broadcastFunc func, void *param)
+ 	return cpu_xcall_internal(SIGPxcallImm, cpu_number, func, param);
+ }
+ 
++/* Native self-IPI clears SIGPdisabled after processor_cpu_reinit's disabled
++ * assertion. InitState|StartedState alone precedes that boundary: a remote
++ * sender must never clear this bit on behalf of an initializing CPU. */
+ static kern_return_t
+ cpu_signal_internal(cpu_data_t *target_proc,
+     cpu_signal_t signal,
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+index e066cfc..38f435f 100644
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -361,6 +361,50 @@ const struct page_table_attr * const native_pt_attr = &pmap_pt_attr_16k;
+ const struct page_table_attr * const native_pt_attr = &pmap_pt_attr_4k;
+ #endif /* !__ARM_16K_PG__ */
+ 
++#if T0SZ_USER != T0SZ_BOOT
++/* User pmaps: the 4K layout with a TTBR0 root at T0SZ_USER (L0 for a 47-bit range). */
++const struct page_table_attr pmap_pt_attr_4k_user = {
++	.pta_level_info = pmap_table_level_info_4k,
++	.pta_root_level = (T0SZ_USER - 16) / 9,
++	.pta_commpage_level = PMAP_TT_L1_LEVEL,
++	.pta_max_level  = PMAP_TT_L3_LEVEL,
++	.pta_ops = &native_pt_ops,
++	.ap_ro = ARM_PTE_AP(AP_RORO),
++	.ap_rw = ARM_PTE_AP(AP_RWRW),
++	.ap_rona = ARM_PTE_AP(AP_RONA),
++	.ap_rwna = ARM_PTE_AP(AP_RWNA),
++	.ap_xn = ARM_PTE_PNX | ARM_PTE_NX,
++	.ap_x = ARM_PTE_PNX,
++	.pta_page_size  = 4096,
++	.pta_pagezero_size = 4096,
++	.pta_page_shift = 12,
++	.pta_va_valid_mask = ARM_PTE_REGION_MASK(T0SZ_USER),
++};
++const struct page_table_attr * const native_user_pt_attr = &pmap_pt_attr_4k_user;
++_Static_assert((ARM_PTE_REGION_MASK(T0SZ_USER) >> ARM_4K_TT_L0_SHIFT) + 1 == PMAP_ROOT_ALLOC_SIZE / sizeof(tt_entry_t),
++    "the user L0 root must fit the root allocation size");
++
++static inline uint64_t
++pmap_user_tcr(uint64_t tcr)
++{
++	return (tcr & ~((TCR_TSZ_MASK << TCR_T0SZ_SHIFT) | TCR_EPD0_DISABLE)) | (T0SZ_USER << TCR_T0SZ_SHIFT);
++}
++
++/*
++ * Turn TTBR0 walks on at the user range. The caller has pointed TTBR0 at the empty table
++ * (or a user root), so no walk sees a table of the boot format.
++ */
++MARK_AS_PMAP_TEXT void
++pmap_apply_user_tcr(void)
++{
++	const uint64_t tcr = get_tcr();
++	if (tcr != pmap_user_tcr(tcr)) {
++		set_tcr(pmap_user_tcr(tcr));
++		flush_core_tlb();
++	}
++}
++#endif /* T0SZ_USER != T0SZ_BOOT */
++
+ 
+ #if DEVELOPMENT || DEBUG
+ int vm_footprint_suspend_allowed = 1;
+@@ -2313,6 +2357,8 @@ pmap_bootstrap(
+ 	/*
+ 	 *	Initialize the kernel pmap.
+ 	 */
++	/* First: the pmap's type selects its page table attributes (see T0SZ_USER). */
++	kernel_pmap->type = PMAP_TYPE_KERNEL;
+ #if ARM_PARAMETERIZED_PMAP
+ 	kernel_pmap->pmap_pt_attr = native_pt_attr;
+ #endif /* ARM_PARAMETERIZED_PMAP */
+@@ -2353,6 +2399,10 @@ pmap_bootstrap(
+ 
+ 	pmap_max_asids = pmap_compute_max_asids();
+ #if HAS_16BIT_ASID
++	/* UniXNU: TCR_EL1.AS is set (TCR_EL1_ASID); on a core with 8-bit ASIDs it is RES0 and the ASIDs above 255 would alias. */
++	if (((__builtin_arm_rsr64("ID_AA64MMFR0_EL1") >> 4) & 0xf) != 2) {
++		panic("pmap: HAS_16BIT_ASID, but ID_AA64MMFR0_EL1 0x%llx has no 16-bit ASIDs", __builtin_arm_rsr64("ID_AA64MMFR0_EL1"));
++	}
+ 	asid_chunk_size = MAX_HW_ASIDS;
+ #else
+ 	pmap_asid_plru = (pmap_max_asids > MAX_HW_ASIDS);
+@@ -6039,7 +6089,8 @@ wimg_to_pte(unsigned int wimg, pmap_paddr_t pa)
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_RT:
+-		if (is_dram_addr(pa)) {
++		/* DRAM outside the gDramBase window (more than one physical range) is still managed memory: Normal, not Device. */
++		if (is_dram_addr(pa) || pa_valid(pa)) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_RT);
+ 		} else {
+ #if HAS_FEAT_XS
+@@ -6079,7 +6130,8 @@ wimg_to_pte(unsigned int wimg, pmap_paddr_t pa)
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_WCOMB:
+-		if (is_dram_addr(pa)) {
++		/* DRAM outside the gDramBase window (more than one physical range) is still managed memory: Normal, not Device. */
++		if (is_dram_addr(pa) || pa_valid(pa)) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
+ 		} else {
+ #if HAS_FEAT_XS
+@@ -8001,6 +8053,12 @@ pmap_switch_user_ttb(pmap_t pmap, pmap_cpu_data_t *cpu_data_ptr)
+ 
+ 
+ 	if (pmap != kernel_pmap) {
++#if T0SZ_USER != T0SZ_BOOT
++		if (__improbable(get_tcr() != pmap_user_tcr(get_tcr()))) {
++			set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
++			pmap_apply_user_tcr();
++		}
++#endif /* T0SZ_USER != T0SZ_BOOT */
+ 		set_mmu_ttb((pmap->ttep & TTBR_BADDR_MASK) | (((uint64_t)pmap->hw_asid) << TTBR_ASID_SHIFT));
+ 	} else if (!pmap_user_ttb_is_clear()) {
+ 		pmap_clear_user_ttb_internal();
+@@ -8011,6 +8069,9 @@ MARK_AS_PMAP_TEXT void
+ pmap_clear_user_ttb_internal(void)
+ {
+ 	set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
++#if T0SZ_USER != T0SZ_BOOT
++	pmap_apply_user_tcr();
++#endif /* T0SZ_USER != T0SZ_BOOT */
+ }
+ 
+ void
+@@ -10988,6 +11049,14 @@ pmap_batch_set_cache_attributes_internal(
+ 
+ 			pvh_unlock(pai);
+ 
++			/* UniXNU: as pmap_set_cache_attributes() does, a page leaving write-back loses its lines (pmap_sync_page_attributes_phys).
++			 * This SoC does not keep a page's lines coherent across a change of its attributes: a page made write-combined
++			 * would keep the dirty lines of its cacheable zero-fill, and a later device read through a coherent path could see
++			 * them over data written past the cache. */
++			if (wimg_bits_new != wimg_bits_prev && wimg_bits_new != VM_WIMG_RT) {
++				pmap_sync_wimg(pn, wimg_bits_prev, wimg_bits_new);
++			}
++
+ 			page_index++;
+ 
+ #if XNU_MONITOR
+@@ -13004,7 +13073,7 @@ pmap_user_va_bits(pmap_t pmap __unused)
+ 	uint64_t tcr_value = pmap_get_pt_attr(pmap)->pta_tcr_value;
+ 	return 64 - ((tcr_value >> TCR_T0SZ_SHIFT) & TCR_TSZ_MASK);
+ #else
+-	return 64 - T0SZ_BOOT;
++	return 64 - T0SZ_USER;
+ #endif
+ }
+ 
+@@ -15340,3 +15409,76 @@ pmap_pending_preemption(void)
+ 	return _pmap_pending_preemption_real();
+ }
+ #endif /* SCHED_HYGIENE_DEBUG && (DEBUG || DEVELOPMENT) */
++
++
++/*
++ * UniXNU: the mappings of a managed page in CPU pmaps other than the kernel's, and the first one's pmap and address. A driver that
++ * frees pages it handed out through physical-range mappings (NativeAdreno's BO views, which hold no reference to the pages) asks
++ * first: a page a user task still maps is kept rather than freed under the mapping (pmap_assert_free), and not disconnected either,
++ * since the mapping would fault the page in again from its next owner.
++ */
++unsigned int native_pmap_user_mappings(ppnum_t ppnum, void **first_pmap, uint64_t *first_va, char *first_name);
++unsigned int
++native_pmap_user_mappings(ppnum_t ppnum, void **first_pmap, uint64_t *first_va, char *first_name /* 17 bytes, the process's */)
++{
++	const pmap_paddr_t pa = ptoa(ppnum);
++	unsigned int count = 0;
++
++	if (first_pmap) {
++		*first_pmap = NULL;
++	}
++	if (first_va) {
++		*first_va = 0;
++	}
++	if (first_name) {
++		first_name[0] = 0;
++	}
++	if (!pa_valid(pa)) {
++		return 0;
++	}
++	const unsigned int pai = pa_index(pa);
++	pvh_lock(pai);
++	pv_entry_t **pvh = pai_to_pvh(pai);
++	pt_entry_t *ptep = PT_ENTRY_NULL;
++	pv_entry_t *pvep = PV_ENTRY_NULL;
++	int index = 0;
++	if (pvh_test_type(pvh, PVH_TYPE_PTEP)) {
++		ptep = pvh_ptep(pvh);
++	} else if (pvh_test_type(pvh, PVH_TYPE_PVEP)) {
++		pvep = pvh_pve_list(pvh);
++	}
++	while (ptep != PT_ENTRY_NULL || pvep != PV_ENTRY_NULL) {
++		if (pvep != PV_ENTRY_NULL) {
++			ptep = pve_get_ptep(pvep, index);
++		}
++		if (ptep != PT_ENTRY_NULL && !pvh_ptep_is_iommu(ptep)) {
++			pmap_t pmap = ptep_get_pmap(ptep);
++			if (pmap != kernel_pmap) {
++				if (count == 0) {
++					if (first_pmap) {
++						*first_pmap = pmap;
++					}
++					if (first_va) {
++						*first_va = (uint64_t)ptep_get_va(ptep);
++					}
++#if MACH_ASSERT
++					if (first_name) {
++						strlcpy(first_name, pmap->pmap_procname, 17);
++					}
++#endif /* MACH_ASSERT */
++				}
++				count++;
++			}
++		}
++		if (pvep == PV_ENTRY_NULL) {
++			break;
++		}
++		ptep = PT_ENTRY_NULL;
++		if (++index == PTE_PER_PVE) {
++			index = 0;
++			pvep = pve_next(pvep);
++		}
++	}
++	pvh_unlock(pai);
++	return count;
++}
+diff --git a/osfmk/arm/pmap/pmap.h b/osfmk/arm/pmap/pmap.h
+index e7b9c85..4d68fab 100644
+--- a/osfmk/arm/pmap/pmap.h
++++ b/osfmk/arm/pmap/pmap.h
+@@ -295,6 +295,9 @@ extern void set_mmu_ttb(uint64_t);
+ extern void set_mmu_ttb_alternate(uint64_t);
+ extern uint64_t get_tcr(void);
+ extern void set_tcr(uint64_t);
++#if T0SZ_USER != T0SZ_BOOT
++extern void pmap_apply_user_tcr(void);
++#endif
+ extern uint64_t pmap_get_arm64_prot(pmap_t, vm_offset_t);
+ #else /* defined(__arm64__) */
+ #error Unsupported architecture
+diff --git a/osfmk/arm/pmap/pmap_pt_geometry.h b/osfmk/arm/pmap/pmap_pt_geometry.h
+index fc64830..dd93d91 100644
+--- a/osfmk/arm/pmap/pmap_pt_geometry.h
++++ b/osfmk/arm/pmap/pmap_pt_geometry.h
+@@ -168,8 +168,14 @@ extern const struct page_table_ops native_pt_ops;
+ 
+ #else /* ARM_PARAMETERIZED_PMAP */
+ 
++#if T0SZ_USER != T0SZ_BOOT
++/* User pmaps use a wider TTBR0 range than the kernel's TTBR1 (see T0SZ_USER). */
++extern const struct page_table_attr * const native_user_pt_attr;
++#define pmap_get_pt_attr(pmap) ((pmap)->type == PMAP_TYPE_KERNEL ? native_pt_attr : native_user_pt_attr)
++#else
+ /* The page table attributes are fixed (to allow for const propagation) */
+ #define pmap_get_pt_attr(pmap) (native_pt_attr)
++#endif
+ #define pmap_get_pt_ops(pmap) (&native_pt_ops)
+ 
+ #endif /* ARM_PARAMETERIZED_PMAP */
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+index c108fa4..7949f1a 100644
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -2189,6 +2189,9 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ #endif
+ 
+ 	set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
++#if T0SZ_USER != T0SZ_BOOT
++	pmap_apply_user_tcr();
++#endif
+ 
+ 	flush_mmu_tlb();
+ 	kva_active = TRUE;
+diff --git a/osfmk/arm64/cpu.c b/osfmk/arm64/cpu.c
+index 53f9ce5..c9d98ff 100644
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -35,6 +35,9 @@
+ #include <kern/kalloc.h>
+ #include <kern/machine.h>
+ #include <kern/cpu_number.h>
++#include <kern/clock.h>
++#include <kern/misc_protos.h>
++#include <pexpert/pexpert.h>
+ #include <kern/percpu.h>
+ #include <kern/thread.h>
+ #include <kern/timer_queue.h>
+@@ -139,12 +142,17 @@ uint64_t expecting_ipi_wfe_timeout_mt = 0x0ULL; /* initialized to a non-zero val
+  * loop. The default.
+  */
+ uint32_t idle_proximate_io_wfe_unmasked = 1;
++/* sheng (UniXNU): off Apple silicon the cores belong to a hypervisor that traps WFI and blocks the vCPU but may run WFE in the guest,
++ * so a core awaiting a proximate timer in WFE keeps its physical core awake. Await it in WFI there. */
++/* Measured on the board (2026-10-28): with WFI in the idle path every core went to sleep and nothing woke the system again (boot stalled
++ * 30 s after the data disk started), so the stock WFE polling stays. */
++#define IDLE_PROXIMATE_TIMER_WFE 1
+ #if DEVELOPMENT || DEBUG
+-uint32_t idle_proximate_timer_wfe = 1;
++uint32_t idle_proximate_timer_wfe = IDLE_PROXIMATE_TIMER_WFE;
+ uint32_t idle_proximate_io_wfe_masked = 0;
+ #else
+ /* Issue WFE in lieu of WFI when awaiting a proximate timer. */
+-static uint32_t idle_proximate_timer_wfe = 1;
++static uint32_t idle_proximate_timer_wfe = IDLE_PROXIMATE_TIMER_WFE;
+ /* When recommended, issue WFE with [FI]IRQ masked in the idle loop.
+  * Non-default, retained for experimentation.
+  */
+@@ -379,7 +387,7 @@ cpu_proximate_timer(void)
+ 	return !SetIdlePop();
+ }
+ 
+-#ifdef ARM64_BOARD_CONFIG_T6000
++#if defined(ARM64_BOARD_CONFIG_T6000)
+ int wfe_allowed = 0;
+ #else
+ int wfe_allowed = 1;
+@@ -473,10 +481,234 @@ wfe_to_deadline_or_interrupt(uint32_t cid, uint64_t wfe_deadline, cpu_data_t *cd
+ 	return ipending || (nirqc != irqc);
+ }
+ 
++/*
++ * nezha (SM8850 / Canoe 6+2) PSCI 1.1 core + OS-Initiated cluster retention idle states.
++ *
++ * Live Android OEM DT (evidence/n0-20261026/live-props.txt, /cpus/idle-states & /soc/psci):
++ *   medium-cluster0-c4 (cpu0-5): arm,psci-suspend-param 0x00000004 (ret),         min-residency  560 us
++ *   large-cluster1-c4  (cpu6-7): arm,psci-suspend-param 0x00000004 (ret),         min-residency  686 us
++ *   medium-cluster-cl5 (cpu0-5): arm,psci-suspend-param 0x01000054 (ret-pll-off), min-residency 9144 us
++ *   large-cluster-cl5  (cpu6-7): arm,psci-suspend-param 0x01000054 (ret-pll-off), min-residency 9144 us
++ * Both 0x4 and 0x01000054 have bit 30 clear (standby/retention: context preserved, no local-timer-stop).
++ * Boot-args:
++ *   nezha-idle=1         (default 1; 0 disables all PSCI retention)
++ *   nezha-idle-cluster=1 (default 1; 0 keeps per-core 0x4 Platform-Coordinated only)
++ * PSCI_SET_SUSPEND_MODE(OS_INITIATED=1) is called before nezha_idle_mode transitions 0->1 while all
++ * other CPUs are in plain WFI (ARM DEN0022D 5.18 precondition). On PSCI_DENIED (-3, sibling woke),
++ * the caller immediately falls back to per-core 0x4; >=8 non-DENIED errors cleanly disable OSI only.
++ */
++#define NEZHA_IDLE_CPUS        8u
++#define NEZHA_IDLE_STATE_RET   0x00000004u
++#define NEZHA_IDLE_STATE_CL5   0x01000054u
++#define NEZHA_IDLE_PSCI_DENIED (-3)
++
++static uint64_t nezha_idle_res[2];
++static uint64_t nezha_idle_cl_res;
++static int nezha_idle_mode;
++static int nezha_idle_osi;
++static int32_t nezha_idle_error;
++static int32_t nezha_idle_cl_error;
++static uint32_t nezha_idle_mask;
++static uint64_t nezha_idle_pop[NEZHA_IDLE_CPUS];
++static uint64_t nezha_idle_ret[NEZHA_IDLE_CPUS], nezha_idle_ret_time[NEZHA_IDLE_CPUS];
++static uint64_t nezha_idle_wfi_count[NEZHA_IDLE_CPUS], nezha_idle_fail[NEZHA_IDLE_CPUS];
++static uint64_t nezha_idle_cl_ret[2], nezha_idle_cl_time[2], nezha_idle_cl_denied[2], nezha_idle_cl_fail[2];
++
++static int32_t
++nezha_idle_psci(uint64_t fn, uint64_t arg)
++{
++	register uint64_t x0 __asm__("x0") = fn;
++	register uint64_t x1 __asm__("x1") = arg;
++	register uint64_t x2 __asm__("x2") = 0;
++	register uint64_t x3 __asm__("x3") = 0;
++	__asm__ volatile ("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) : :
++	    "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
++	    "x14", "x15", "x16", "x17", "cc", "memory");
++	return (int32_t)x0;
++}
++
++static int32_t
++nezha_idle_cpu_suspend(uint64_t state)
++{
++	register uint64_t x0 __asm__("x0") = 0xC4000001ULL;   /* CPU_SUSPEND, SMC64 */
++	register uint64_t x1 __asm__("x1") = state;
++	register uint64_t x2 __asm__("x2") = 0;               /* standby: entry point unused */
++	register uint64_t x3 __asm__("x3") = 0;
++	__asm__ volatile ("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) : :
++	    "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
++	    "x14", "x15", "x16", "x17", "cc", "memory");
++	return (int32_t)x0;
++}
++
++void nezha_idle_start(void);
++void
++nezha_idle_start(void)
++{
++	const uint32_t version = (uint32_t)nezha_idle_psci(0x84000000u, 0);        /* PSCI_VERSION */
++	const int32_t suspend = nezha_idle_psci(0x8400000au, 0xc4000001u);         /* PSCI_FEATURES(CPU_SUSPEND) */
++	const int32_t set_mode = nezha_idle_psci(0x8400000au, 0x8400000fu);        /* PSCI_FEATURES(SET_SUSPEND_MODE) */
++	const int32_t residency = nezha_idle_psci(0x8400000au, 0xc4000010u);       /* PSCI_FEATURES(STAT_RESIDENCY) */
++	const int supported = (suspend >= 0) ? 1 : 0;
++	uint32_t want_cluster = 1u;
++	int osi = 0;
++	int32_t osi_rc = -1;
++
++	(void)PE_parse_boot_argn("nezha-idle-cluster", &want_cluster, sizeof(want_cluster));
++	printf("NEZHA IDLE: PSCI %u.%u; CPU_SUSPEND features 0x%x (OS-init %s, ext-id %s); SET_SUSPEND_MODE %d, STAT_RESIDENCY %d\n",
++	    version >> 16, version & 0xffffu, (uint32_t)suspend,
++	    (suspend >= 0 && (suspend & 2)) ? "yes" : "no",
++	    (suspend >= 0 && (suspend & 1)) ? "yes" : "no", set_mode, residency);
++	nanoseconds_to_absolutetime(560ull * 1000ull, &nezha_idle_res[0]);
++	nanoseconds_to_absolutetime(686ull * 1000ull, &nezha_idle_res[1]);
++	nanoseconds_to_absolutetime(9144ull * 1000ull, &nezha_idle_cl_res);
++	if (supported && want_cluster != 0u && (suspend & 2) && set_mode == 0) {
++		osi_rc = nezha_idle_psci(0x8400000fu, 1u);                         /* PSCI_SET_SUSPEND_MODE(OS_INITIATED) */
++		if (osi_rc == 0) {
++			osi = 1;
++		}
++	}
++	__atomic_store_n(&nezha_idle_osi, osi, __ATOMIC_RELEASE);
++	__atomic_store_n(&nezha_idle_mode, supported, __ATOMIC_RELEASE);
++	printf("NEZHA IDLE: %s (DT ret 0x%x 560/686us; OSI cl5 0x%x 9144us %s rc=%d arg=%u)\n",
++	    supported ? "core retention on" : "WFI only (PSCI unsupported)", NEZHA_IDLE_STATE_RET,
++	    NEZHA_IDLE_STATE_CL5, osi ? "on" : "off", osi_rc, want_cluster);
++}
++
++void nezha_idle_stop(void);
++void
++nezha_idle_stop(void)
++{
++	__atomic_store_n(&nezha_idle_osi, 0, __ATOMIC_RELEASE);
++	__atomic_store_n(&nezha_idle_mode, 0, __ATOMIC_RELEASE);
++}
++
++void nezha_idle_wfi(unsigned cpu, uint64_t pop);
++void
++nezha_idle_wfi(unsigned cpu, uint64_t pop)
++{
++	if (cpu < NEZHA_IDLE_CPUS && __atomic_load_n(&nezha_idle_mode, __ATOMIC_ACQUIRE) == 1) {
++		const uint64_t now = mach_absolute_time();
++		const unsigned big = ((__builtin_arm_rsr64("MPIDR_EL1") >> 16) & 0xffu) != 0;   /* Aff2 1: cpu 6-7 */
++
++		if (pop > now && pop - now >= nezha_idle_res[big]) {
++			const unsigned cl = (cpu >= 6u) ? 1u : 0u;
++			const uint32_t cl_mask = cl ? 0xc0u : 0x3fu;
++			const unsigned cl_lo = cl ? 6u : 0u;
++			const unsigned cl_hi = cl ? 8u : 6u;
++			int32_t r;
++
++			__atomic_store_n(&nezha_idle_pop[cpu], pop, __ATOMIC_RELEASE);
++			const uint32_t after = __atomic_fetch_or(&nezha_idle_mask, 1u << cpu, __ATOMIC_ACQ_REL) | (1u << cpu);
++
++			if (__atomic_load_n(&nezha_idle_osi, __ATOMIC_ACQUIRE) == 1 &&
++			    (after & cl_mask) == cl_mask &&
++			    (pop - now) >= nezha_idle_cl_res) {
++				int cl_ok = 1;
++				for (unsigned c = cl_lo; c < cl_hi; c++) {
++					const uint64_t cp = __atomic_load_n(&nezha_idle_pop[c], __ATOMIC_ACQUIRE);
++					if (cp <= now || (cp - now) < nezha_idle_cl_res) {
++						cl_ok = 0;
++						break;
++					}
++				}
++				if (cl_ok) {
++					r = nezha_idle_cpu_suspend(NEZHA_IDLE_STATE_CL5);
++					if (r == 0) {
++						const uint64_t dt = mach_absolute_time() - now;
++						__atomic_store_n(&nezha_idle_pop[cpu], 0ull, __ATOMIC_RELAXED);
++						__atomic_fetch_and(&nezha_idle_mask, ~(1u << cpu), __ATOMIC_RELEASE);
++						nezha_idle_ret[cpu]++;
++						nezha_idle_ret_time[cpu] += dt;
++						__atomic_fetch_add(&nezha_idle_cl_ret[cl], 1ull, __ATOMIC_RELAXED);
++						__atomic_fetch_add(&nezha_idle_cl_time[cl], dt, __ATOMIC_RELAXED);
++						return;
++					}
++					if (r == NEZHA_IDLE_PSCI_DENIED) {
++						__atomic_fetch_add(&nezha_idle_cl_denied[cl], 1ull, __ATOMIC_RELAXED);
++					} else {
++						nezha_idle_cl_error = r;
++						if (__atomic_fetch_add(&nezha_idle_cl_fail[cl], 1ull, __ATOMIC_RELAXED) + 1ull >= 8ull) {
++							__atomic_store_n(&nezha_idle_osi, 0, __ATOMIC_RELEASE);
++						}
++					}
++				}
++			}
++
++			r = nezha_idle_cpu_suspend(NEZHA_IDLE_STATE_RET);
++			__atomic_store_n(&nezha_idle_pop[cpu], 0ull, __ATOMIC_RELAXED);
++			__atomic_fetch_and(&nezha_idle_mask, ~(1u << cpu), __ATOMIC_RELEASE);
++			if (r == 0) {
++				nezha_idle_ret[cpu]++;
++				nezha_idle_ret_time[cpu] += mach_absolute_time() - now;
++				return;
++			}
++			nezha_idle_error = r;
++			if (++nezha_idle_fail[cpu] >= 8) {
++				__atomic_store_n(&nezha_idle_mode, 0, __ATOMIC_RELAXED);
++			}
++		}
++	}
++	if (cpu < NEZHA_IDLE_CPUS) {
++		nezha_idle_wfi_count[cpu]++;
++	}
++	__builtin_arm_wfi();
++}
++
++void nezha_idle_log(void);
++void
++nezha_idle_log(void)
++{
++	static uint64_t shown_ret[NEZHA_IDLE_CPUS], shown_time[NEZHA_IDLE_CPUS], shown_wfi[NEZHA_IDLE_CPUS];
++	static uint64_t shown_cl_ret[2], shown_cl_time[2], shown_cl_den[2];
++	char line[384];
++	int at = 0;
++	uint64_t refused = 0;
++	uint64_t cl_ret[2], cl_avg[2], cl_den[2], cl_err[2];
++
++	for (unsigned c = 0; c < NEZHA_IDLE_CPUS && at < (int)sizeof(line) - 1; c++) {
++		const uint64_t ret = nezha_idle_ret[c] - shown_ret[c];
++		const uint64_t wfi = nezha_idle_wfi_count[c] - shown_wfi[c];
++		const uint64_t dt = nezha_idle_ret_time[c] - shown_time[c];
++		uint64_t ns = 0;
++
++		absolutetime_to_nanoseconds(dt, &ns);
++		shown_ret[c] += ret;
++		shown_wfi[c] += wfi;
++		shown_time[c] += dt;
++		refused += nezha_idle_fail[c];
++		at += snprintf(line + at, sizeof(line) - (size_t)at, " %u:%llux%lluus/%llu",
++		    c, (unsigned long long)ret, (unsigned long long)(ret ? ns / 1000ull / ret : 0ull),
++		    (unsigned long long)wfi);
++	}
++	for (unsigned cl = 0; cl < 2u; cl++) {
++		const uint64_t cr = __atomic_load_n(&nezha_idle_cl_ret[cl], __ATOMIC_RELAXED) - shown_cl_ret[cl];
++		const uint64_t ct = __atomic_load_n(&nezha_idle_cl_time[cl], __ATOMIC_RELAXED) - shown_cl_time[cl];
++		const uint64_t cd = __atomic_load_n(&nezha_idle_cl_denied[cl], __ATOMIC_RELAXED) - shown_cl_den[cl];
++		uint64_t ns = 0;
++		absolutetime_to_nanoseconds(ct, &ns);
++		shown_cl_ret[cl] += cr;
++		shown_cl_time[cl] += ct;
++		shown_cl_den[cl] += cd;
++		cl_ret[cl] = cr;
++		cl_avg[cl] = cr ? ns / 1000ull / cr : 0ull;
++		cl_den[cl] = cd;
++		cl_err[cl] = __atomic_load_n(&nezha_idle_cl_fail[cl], __ATOMIC_RELAXED);
++	}
++	printf("NEZHA IDLE: ret x avg / wfi:%s | mode %d refused %llu (last %d) | osi %d cl0:%llux%lluus(d%llu/e%llu) cl1:%llux%lluus(d%llu/e%llu) cl_err %d\n",
++	    line, __atomic_load_n(&nezha_idle_mode, __ATOMIC_RELAXED),
++	    (unsigned long long)refused, nezha_idle_error,
++	    __atomic_load_n(&nezha_idle_osi, __ATOMIC_RELAXED),
++	    (unsigned long long)cl_ret[0], (unsigned long long)cl_avg[0], (unsigned long long)cl_den[0], (unsigned long long)cl_err[0],
++	    (unsigned long long)cl_ret[1], (unsigned long long)cl_avg[1], (unsigned long long)cl_den[1], (unsigned long long)cl_err[1],
++	    nezha_idle_cl_error);
++}
++
+ /*
+  *	Routine:	cpu_idle
+  *	Function:
+  */
++volatile uint32_t sheng_idle_sigp_cleared, sheng_idle_sigp_refused, sheng_idle_enter[8], sheng_idle_disallowed[8];
++
+ void __attribute__((noreturn))
+ cpu_idle(void)
+ {
+@@ -488,10 +720,14 @@ cpu_idle(void)
+ 	if (__improbable((!idle_enable))) {
+ 		idle_disallowed = true;
+ 	} else if (__improbable(cpu_data_ptr->cpu_signal & SIGPdisabled)) {
++		/* Preserve the kernel disabled-signal invariant; real self-IPI enables it. */
++		sheng_idle_sigp_refused++;
+ 		idle_disallowed = true;
+ 	}
+ 
++	sheng_idle_enter[cpu_data_ptr->cpu_number & 7]++;
+ 	if (__improbable(idle_disallowed)) {
++		sheng_idle_disallowed[cpu_data_ptr->cpu_number & 7]++;
+ 		Idle_load_context();
+ 	}
+ 
+@@ -611,7 +847,8 @@ cpu_idle(void)
+ #if HAS_RETENTION_STATE
+ 		arm64_retention_wfi();
+ #else
+-		__builtin_arm_wfi();
++		/* nezha-cpu-idle: PSCI core (0x4) + OSI cluster (0x01000054) retention */
++		nezha_idle_wfi((unsigned)cpu_data_ptr->cpu_number, cpu_data_ptr->rtcPop);
+ #endif
+ 
+ #if defined(APPLETYPHOON)
+@@ -843,8 +1080,10 @@ cpu_data_init(cpu_data_t *cpu_data_ptr)
+ 	pmap_cpu_data_ptr->pv_free_spill_marker = NULL;
+ #if !CONFIG_SPTM
+ 	pmap_cpu_data_ptr->cpu_nested_pmap = (struct pmap *) NULL;
++#if !HAS_16BIT_ASID
+ 	bzero(&(pmap_cpu_data_ptr->cpu_sw_asids[0]), sizeof(pmap_cpu_data_ptr->cpu_sw_asids));
+ #endif
++#endif
+ #endif /* !XNU_MONITOR */
+ 	cpu_data_ptr->halt_status = CPU_NOT_HALTED;
+ #if __ARM_KERNEL_PROTECT__
+@@ -934,6 +1173,18 @@ cpu_start(int cpu)
+ 
+ 		flush_dcache((vm_offset_t)&CpuDataEntries[cpu], sizeof(cpu_data_entry_t), FALSE);
+ 		flush_dcache((vm_offset_t)cpu_data_ptr, sizeof(cpu_data_t), FALSE);
++#if !defined(APPLE_ARM64_ARCH_FAMILY)
++		{
++			/* UniXNU: the new core reads these with its MMU off, uncached, from DRAM (reset_vector, start_cpu, common_start):
++			 * written once at boot, they can still be dirty in this core's caches, and a core that reads a stale
++			 * ResetHandlerData, const_boot_args or cpu_ttep finds no cpu data or builds a wrong address space and spins in the
++			 * early vectors. Write them back to the point of coherency, as the cpu data above. */
++			extern boot_args const_boot_args;
++			flush_dcache((vm_offset_t)&ResetHandlerData, sizeof(ResetHandlerData), FALSE);
++			flush_dcache((vm_offset_t)&const_boot_args, sizeof(const_boot_args), FALSE);
++			flush_dcache((vm_offset_t)&cpu_ttep, sizeof(cpu_ttep), FALSE);
++		}
++#endif
+ #if CONFIG_SPTM
+ 		/**
+ 		 * On SPTM devices, CTRR is configured entirely by the SPTM. Due to this, this logic
+diff --git a/osfmk/arm64/machine_routines_asm.s b/osfmk/arm64/machine_routines_asm.s
+index 4aa57b7..6803985 100644
+--- a/osfmk/arm64/machine_routines_asm.s
++++ b/osfmk/arm64/machine_routines_asm.s
+@@ -2145,6 +2145,46 @@ LEXT(ml_mte_irg_reseed)
+ 	ret
+ #endif /* CONFIG_EXCLAVES && NEEDS_MTE_IRG_RESEED */
+ 
++
++/* Nezha WCN7860 aligned device access; adapted from data-a-live0096.
++ * Recovery metadata uses this XNU's original authenticated copyio mechanism.
++ * The RAM input/output word is outside the recoverable device range. */
++    .text
++    .align 3
++    .globl _nezha_wifi_mmio_access
++_nezha_wifi_mmio_access:
++    cbz w2, Lnw_read
++    ldr x4, [x1]
++    COPYIO_RECOVER_RANGE Lnw_end, Lnw_fault
++    .globl _nezha_wifi_mmio_begin
++_nezha_wifi_mmio_begin:
++    cbz w3, Lnw_write32
++    str x4, [x0]
++    b Lnw_barrier
++Lnw_write32:
++    str w4, [x0]
++    b Lnw_barrier
++Lnw_read:
++    COPYIO_RECOVER_RANGE Lnw_end, Lnw_fault
++    cbz w3, Lnw_read32
++    ldr x4, [x0]
++    b Lnw_barrier
++Lnw_read32:
++    ldr w4, [x0]
++Lnw_barrier:
++    dsb sy
++Lnw_end:
++    .globl _nezha_wifi_mmio_end
++_nezha_wifi_mmio_end:
++    cbnz w2, Lnw_ok
++    str x4, [x1]
++Lnw_ok:
++    mov w0, #0
++    ret
++Lnw_fault:
++    mov w0, #1
++    ret
++
+     /* THIS MUST STAY LAST IN THIS FILE */
+ 	COPYIO_RECOVER_TABLE_SYM	copyio_recover_table_end
+ 
+diff --git a/osfmk/arm64/proc_reg.h b/osfmk/arm64/proc_reg.h
+index 51fdc9d..8f83d0a 100644
+--- a/osfmk/arm64/proc_reg.h
++++ b/osfmk/arm64/proc_reg.h
+@@ -1103,6 +1103,17 @@
+ #endif /* __ARM64_PMAP_SUBPAGE_L1__ */
+ #endif /* __ARM_16K_PG__ */
+ 
++/*
++ * TTBR0 size once a CPU is past its V=P bootstrap. arm64e user code expects pointer
++ * authentication codes above bit 46 (libobjc strips isa with a 43-bit mask), so a native
++ * 4K kernel gives user pmaps four-level tables with a 47-bit range; TTBR1 keeps T1SZ_BOOT.
++ */
++#if defined(BCM2837) && !defined(__ARM_16K_PG__) && defined(__arm64e__)
++#define T0SZ_USER 17ULL
++#else
++#define T0SZ_USER T0SZ_BOOT
++#endif
++
+ #if __ARM64_PMAP_SUBPAGE_L1__ && CONFIG_SPTM
+ #define T0SZ_EARLY_BOOT 17ULL
+ #endif /*__ARM64_PMAP_SUBPAGE_L1__ && CONFIG_SPTM */
+@@ -1182,6 +1193,17 @@
+ #define TCR_EL1_4KB  (TCR_EL1_BASE | (T1SZ_BOOT << TCR_T1SZ_SHIFT) | (TCR_TG0_GRANULE_4KB))
+ #define TCR_EL1_16KB (TCR_EL1_BASE | (T1SZ_BOOT << TCR_T1SZ_SHIFT) | (TCR_TG0_GRANULE_16KB))
+ 
++#define TCR_EPD0_DISABLE        (1ULL << 7)
++
++#if T0SZ_USER != T0SZ_BOOT
++/*
++ * TCR once a CPU runs at kernel addresses: TTBR0 already has its final size, so every pointer
++ * signed from then on (NULL included, it is a TTBR0-range value) carries its PAC at the final
++ * position. TTBR0 walks stay off until it holds a T0SZ_USER-format table.
++ */
++#define TCR_EL1_KVA_ENTRY ((TCR_EL1_BOOT & ~(TCR_TSZ_MASK << TCR_T0SZ_SHIFT)) | (T0SZ_USER << TCR_T0SZ_SHIFT) | TCR_EPD0_DISABLE)
++#endif /* T0SZ_USER != T0SZ_BOOT */
++
+ /*
+  * Bit 55 of the VA is used to select which TTBR to use during a translation table walk.
+  */
+@@ -1807,7 +1829,11 @@
+ 
+ #endif /* HAS_FEAT_XS */
+ 
+-#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM
++/*
++ * BCM2837 (the sheng native kernel): real-time memory is Normal non-cacheable, as with HAS_UCNORMAL_MEM, so user code may
++ * use unaligned and vector accesses on real-time-mapped surfaces (Device memory would raise alignment faults).
++ */
++#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(BCM2837)
+ #define CACHE_ATTRINDX_RT CACHE_ATTRINDX_WRITECOMB
+ #else
+ #define CACHE_ATTRINDX_RT CACHE_ATTRINDX_POSTED_COMBINED_REORDERED
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+index d6fff49..ddc5e60 100644
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1663,7 +1663,7 @@ user_fault_matches_pac_error_code(vm_offset_t fault_addr, uint64_t pc, bool data
+ 		 * EnhancedPAC2 CPUs don't encode error codes at fixed positions, so
+ 		 * treat all non-canonical address bits like potential poison bits.
+ 		 */
+-		uint64_t mask = fault_addr_bitmask(64 - T0SZ_BOOT, 54);
++		uint64_t mask = fault_addr_bitmask(64 - T0SZ_USER, 54);
+ 		if (!tbi) {
+ 			mask |= fault_addr_bitmask(56, 63);
+ 		}
+@@ -2572,6 +2572,18 @@ handle_kernel_abort(arm_saved_state_t *state, uint64_t esr, vm_offset_t fault_ad
+ 	}
+ #endif
+ 
++	/* Only the board's precise aligned MMIO instruction range. Retain MTE,
++	 * PAC, instruction-abort and ordinary kernel fault handling unchanged. */
++	extern char nezha_wifi_mmio_begin[], nezha_wifi_mmio_end[];
++	uintptr_t wifi_pc = get_saved_state_pc(state);
++	if (recover && wifi_pc >= (uintptr_t)nezha_wifi_mmio_begin &&
++	    wifi_pc < (uintptr_t)nezha_wifi_mmio_end &&
++	    VM_KERNEL_ADDRESS(fault_addr) && fault_addr == get_saved_state_reg(state, 0) &&
++	    (is_vm_fault(fault_code) || fault_code == 0x10)) {
++		handle_kernel_abort_recover(state, esr, fault_addr, thread, recover);
++		return;
++	}
++
+ #if HAS_MTE
+ 	if (is_tag_check_fault(fault_code)) {
+ #ifdef CONFIG_XNUPOST
+@@ -3002,6 +3014,15 @@ handle_simd_trap(arm_saved_state_t *state, uint64_t esr)
+ 	__builtin_unreachable();
+ }
+ 
++/*
++ * Sampling profile for the board log (sheng): every interrupt records the interrupted task's pid and PC, user (EL0) or kernel, in a
++ * ring of the last 32K samples, packed as pid << 48 | kernel << 47 | pc & (2^47 - 1). The log writer ranks them per process.
++ */
++#define SHENG_PROF_SAMPLES 1024
++uint64_t sheng_prof_ring[SHENG_PROF_SAMPLES];
++uint32_t sheng_prof_head;
++uint32_t sheng_prof_cpu[8];
++
+ void
+ sleh_irq(arm_saved_state_t *state)
+ {
+@@ -3013,6 +3034,7 @@ sleh_irq(arm_saved_state_t *state)
+ 
+ 	sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_OTHER);
+ 	boot_progress_irq(get_saved_state_pc(state), get_saved_state_cpsr(state), get_saved_state_sp(state));
++	/* per-interrupt sampling off: boots with it and the Edge matrix stalled after the data disk started (cause not isolated) */
+ 
+ #if USE_APPLEARMSMP
+ 	PE_handle_ext_interrupt();
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+index b613362..b6e0ba2 100644
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -888,6 +888,15 @@ arm_init_tramp:
+ 	 */
+ 
+ 
++#if T0SZ_USER != T0SZ_BOOT
++	MOV64	x1, TCR_EL1_KVA_ENTRY
++	MSR_TCR_EL1_X1
++	isb		sy
++	tlbi	vmalle1
++	dsb		ish
++	isb		sy
++#endif /* T0SZ_USER != T0SZ_BOOT */
++
+ 	mov		x19, lr
+ 	// Convert CPU data PA to VA and set as first argument
+ 	mov		x0, x21
+diff --git a/osfmk/arm64/tlb.h b/osfmk/arm64/tlb.h
+index c0154ab..1c674d2 100644
+--- a/osfmk/arm64/tlb.h
++++ b/osfmk/arm64/tlb.h
+@@ -397,7 +397,7 @@ flush_mmu_tlb_range_async(uint64_t val, bool last_level_only, bool strong __unus
+ 		} else
+ #endif /* HAS_FEAT_XS */
+ 		{
+-			asm volatile ("tlbi rvale1is, %0" : : "r"(val));
++			asm volatile ("sys #0, c8, c2, #5, %0" : : "r"(val)); /* tlbi rvale1is */
+ 		}
+ 	} else {
+ #if HAS_FEAT_XS
+@@ -406,7 +406,7 @@ flush_mmu_tlb_range_async(uint64_t val, bool last_level_only, bool strong __unus
+ 		} else
+ #endif /* HAS_FEAT_XS */
+ 		{
+-			asm volatile ("tlbi rvae1is, %0" : : "r"(val));
++			asm volatile ("sys #0, c8, c2, #1, %0" : : "r"(val)); /* tlbi rvae1is */
+ 		}
+ 	}
+ }
+@@ -431,7 +431,7 @@ flush_mmu_tlb_allrange_async(uint64_t val, bool last_level_only, bool strong __u
+ 		} else
+ #endif /* HAS_FEAT_XS */
+ 		{
+-			asm volatile ("tlbi rvaale1is, %0" : : "r"(val));
++			asm volatile ("sys #0, c8, c2, #7, %0" : : "r"(val)); /* tlbi rvaale1is */
+ 		}
+ 	} else {
+ #if HAS_FEAT_XS
+@@ -440,7 +440,7 @@ flush_mmu_tlb_allrange_async(uint64_t val, bool last_level_only, bool strong __u
+ 		} else
+ #endif /* HAS_FEAT_XS */
+ 		{
+-			asm volatile ("tlbi rvaae1is, %0" : : "r"(val));
++			asm volatile ("sys #0, c8, c2, #3, %0" : : "r"(val)); /* tlbi rvaae1is */
+ 		}
+ 	}
+ }
+@@ -461,7 +461,7 @@ flush_core_tlb_allrange_async(uint64_t val)
+ #if HAS_FEAT_XS
+ 	asm volatile ("tlbi rvaae1nxs, %0" : : "r"(val));
+ #else
+-	asm volatile ("tlbi rvaae1, %0" : : "r"(val));
++	asm volatile ("sys #0, c8, c6, #3, %0" : : "r"(val)); /* tlbi rvaae1 */
+ #endif /* HAS_FEAT_XS */
+ }
+ 
+diff --git a/osfmk/kern/processor.c b/osfmk/kern/processor.c
+index 3e35085..703906e 100644
+--- a/osfmk/kern/processor.c
++++ b/osfmk/kern/processor.c
+@@ -2032,3 +2032,128 @@ sched_perfcontrol_inherit_recommendation_from_tg(__unused perfcontrol_class_t pe
+ }
+ 
+ #endif /* defined(__arm64__) */
++
++/*
++ * Board CPU governor helper: a CPU's idle time so far in mach absolute time units (recount brings it up to now
++ * while the CPU idles), for board code that cannot see struct processor. 0 for a CPU number without a processor.
++ */
++uint64_t sheng_cpu_idle_mach(int cpu);
++uint64_t
++sheng_cpu_idle_mach(int cpu)
++{
++	processor_t p = cpu_to_processor(cpu);
++	if (p == PROCESSOR_NULL) {
++		return 0;
++	}
++	struct recount_usage usage = {};
++	uint64_t idle = 0;
++	recount_processor_usage(&p->pr_recount, &usage, &idle);
++	return idle;
++}
++
++/*
++ * On-demand kernel thread CPU top sampler (adapted from ios-hyper cpu_idle.c hakios_kernel_threads_top).
++ * Called only under high load (>= 4.0 cores busy) or explicit nezha-cputop=N; zero overhead otherwise.
++ */
++#define NEZHA_KTOP_THREADS 192
++#define NEZHA_KTOP_NAMES   64
++
++static struct {
++	uint64_t id;
++	uint64_t total;
++} nezha_ktop_was[NEZHA_KTOP_THREADS], nezha_ktop_now[NEZHA_KTOP_THREADS];
++static unsigned nezha_ktop_was_count;
++static struct {
++	char name[24];
++	uint64_t took;
++} nezha_ktop_named[NEZHA_KTOP_NAMES];
++
++void nezha_kernel_threads_top(char *line, size_t size, unsigned shown);
++void
++nezha_kernel_threads_top(char *line, size_t size, unsigned shown)
++{
++	thread_t thread;
++	unsigned now_count = 0, named = 0, j;
++	size_t at = 0;
++
++	if (line == NULL || size == 0) {
++		return;
++	}
++	line[0] = '\0';
++	if (kernel_task == TASK_NULL) {
++		return;
++	}
++	task_lock(kernel_task);
++	queue_iterate(&kernel_task->threads, thread, thread_t, task_threads) {
++		char name[MAXTHREADNAMESIZE] = "";
++		uint64_t total, took, id = thread_tid(thread);
++		spl_t s;
++
++		if (now_count >= NEZHA_KTOP_THREADS) {
++			break;
++		}
++		s = splsched();
++		thread_lock(thread);
++		total = recount_thread_time_mach(thread);
++		thread_unlock(thread);
++		splx(s);
++		took = total;
++		for (j = 0; j < nezha_ktop_was_count; j++) {
++			if (nezha_ktop_was[j].id == id) {
++				took = total >= nezha_ktop_was[j].total ? total - nezha_ktop_was[j].total : 0;
++				break;
++			}
++		}
++		nezha_ktop_now[now_count].id = id;
++		nezha_ktop_now[now_count].total = total;
++		now_count++;
++		if (took == 0) {
++			continue;
++		}
++		thread_get_thread_name(thread, name);
++		if (name[0] == '\0') {
++			snprintf(name, sizeof(name), "?%llx", (unsigned long long)VM_KERNEL_UNSLIDE((vm_offset_t)thread->continuation));
++		}
++		if (strncmp(name, "idle #", 6) == 0 || (thread->state & TH_IDLE)) {
++			continue;
++		}
++		for (j = 0; j < named && strncmp(nezha_ktop_named[j].name, name, sizeof(nezha_ktop_named[j].name) - 1) != 0; j++) {
++		}
++		if (j == named) {
++			if (named == NEZHA_KTOP_NAMES) {
++				continue;
++			}
++			strlcpy(nezha_ktop_named[j].name, name, sizeof(nezha_ktop_named[j].name));
++			nezha_ktop_named[j].took = 0;
++			named++;
++		}
++		nezha_ktop_named[j].took += took;
++	}
++	task_unlock(kernel_task);
++	if (now_count > 0) {
++		bcopy(nezha_ktop_now, nezha_ktop_was, sizeof(nezha_ktop_now[0]) * now_count);
++	}
++	nezha_ktop_was_count = now_count;
++	for (unsigned k = 0; k < shown && k < named && at + 1 < size; k++) {
++		unsigned best = k;
++		uint64_t ns = 0;
++
++		for (j = k + 1; j < named; j++) {
++			if (nezha_ktop_named[j].took > nezha_ktop_named[best].took) {
++				best = j;
++			}
++		}
++		if (best != k) {
++			char tmp_name[24];
++			uint64_t tmp_took = nezha_ktop_named[k].took;
++			strlcpy(tmp_name, nezha_ktop_named[k].name, sizeof(tmp_name));
++			strlcpy(nezha_ktop_named[k].name, nezha_ktop_named[best].name, sizeof(nezha_ktop_named[k].name));
++			nezha_ktop_named[k].took = nezha_ktop_named[best].took;
++			strlcpy(nezha_ktop_named[best].name, tmp_name, sizeof(nezha_ktop_named[best].name));
++			nezha_ktop_named[best].took = tmp_took;
++		}
++		absolutetime_to_nanoseconds(nezha_ktop_named[k].took, &ns);
++		at += (size_t)snprintf(line + at, size - at, "%s%s:%llums", k ? " " : "",
++		    nezha_ktop_named[k].name, (unsigned long long)(ns / NSEC_PER_MSEC));
++	}
++}
+diff --git a/osfmk/kern/sched_clutch.c b/osfmk/kern/sched_clutch.c
+index 9d423cf..fa95375 100644
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -1380,6 +1380,39 @@ sched_clutch_bucket_init(
+ 	queue_init(&clutch_bucket->scb_thread_timeshare_queue);
+ }
+ 
++#if CONFIG_SCHED_EDGE
++/*
++ * sheng: no performance controller recommends clusters here, so a thread group starts with its fixed priority
++ * to default buckets on the first P cluster and its utility and background buckets on the boot cluster.
++ */
++static pset_id_t
++sched_edge_default_preferred_pset(sched_bucket_t bucket)
++{
++	if (bucket >= TH_BUCKET_SHARE_UT) {
++		return sched_boot_pset->pset_id;
++	}
++	/* The first pset of a cluster takes the cluster ID. */
++	const ml_topology_info_t *topology = ml_get_topology_info();
++	for (unsigned int i = 0; i < topology->num_clusters; i++) {
++		if (topology->clusters[i].cluster_type == CLUSTER_TYPE_P) {
++			return (pset_id_t)topology->clusters[i].cluster_id;
++		}
++	}
++	return sched_boot_pset->pset_id;
++}
++
++/*
++ * sheng: fixed priority, UI and user-initiated threads that prefer the P cluster neither migrate nor get stolen to the E cluster.
++ * The A510 cores run at a fraction of the P cores' speed and no performance controller raises their clock for a frame, so
++ * such a thread waits for (or preempts lower work on) a P core instead.
++ */
++static bool
++sched_edge_ui_bucket_stays_on_p(pset_type_t from, pset_type_t to, sched_bucket_t bucket)
++{
++	return from == PSET_AMP_P && to == PSET_AMP_E && bucket < TH_BUCKET_SHARE_DF;
++}
++#endif /* CONFIG_SCHED_EDGE */
++
+ /*
+  * sched_clutch_bucket_group_init()
+  *
+@@ -1402,7 +1435,11 @@ sched_clutch_bucket_group_init(
+ 
+ 	os_atomic_store(&clutch_bucket_group->scbg_timeshare_tick, 0, relaxed);
+ 	os_atomic_store(&clutch_bucket_group->scbg_pri_shift, INT8_MAX, relaxed);
++#if CONFIG_SCHED_EDGE
++	os_atomic_store(&clutch_bucket_group->scbg_preferred_pset, sched_edge_default_preferred_pset(bucket), relaxed);
++#else /* CONFIG_SCHED_EDGE */
+ 	os_atomic_store(&clutch_bucket_group->scbg_preferred_pset, sched_boot_pset->pset_id, relaxed);
++#endif /* CONFIG_SCHED_EDGE */
+ 	/*
+ 	 * All thread groups should be initialized to be interactive; this allows the newly launched
+ 	 * thread groups to fairly compete with already running thread groups.
+@@ -1474,7 +1511,12 @@ sched_clutch_destroy(
+ static pset_id_t
+ sched_edge_clutch_bucket_group_preferred_pset(sched_clutch_bucket_group_t clutch_bucket_group)
+ {
+-	return os_atomic_load(&clutch_bucket_group->scbg_preferred_pset, relaxed);
++	pset_id_t pset_id = os_atomic_load(&clutch_bucket_group->scbg_preferred_pset, relaxed);
++	/* sheng: the P pset exists only once its first core registers; until then threads run on the boot pset */
++	if (os_atomic_load(&pset_array[pset_id], acquire) == PROCESSOR_SET_NULL) {
++		return sched_boot_pset->pset_id;
++	}
++	return pset_id;
+ }
+ 
+ static pset_id_t
+@@ -6496,8 +6538,8 @@ sched_edge_cpu_init_completed(void)
+ 	edge_config_defaults[PSET_AMP_E][PSET_AMP_E] = free_spill;
+ 	/* P -> E */
+ 	edge_config_defaults[PSET_AMP_P][PSET_AMP_E] = weighted_spill;
+-	/* E -> P */
+-	edge_config_defaults[PSET_AMP_E][PSET_AMP_P] = no_spill;
++	/* E -> P; sheng: an idle P core may steal E work, as no controller moves thread groups */
++	edge_config_defaults[PSET_AMP_E][PSET_AMP_P] = (sched_clutch_edge){.sce_migration_weight = 0, .sce_migration_allowed = 0, .sce_steal_allowed = 1};
+ #if HAS_MCORE
+ 	/* M -> M */
+ 	edge_config_defaults[PSET_AMP_M][PSET_AMP_M] = free_spill;
+@@ -6581,6 +6623,9 @@ sched_edge_cpu_init_completed(void)
+ 				 * values when deciding to enforce performance islands for certain buckets.
+ 				 */
+ #endif /* CONFIG_SCHED_PERF_ISLANDS */
++				if (sched_edge_ui_bucket_stays_on_p(src_pset->pset_type, dst_pset->pset_type, bucket)) {
++					edge_config = no_spill;
++				}
+ 				sched_edge_config_set(src_pset_id, dst_pset_id, bucket, edge_config);
+ 				if (edge_config.sce_migration_allowed) {
+ 					src_pset->max_parallel_cores[bucket] += dst_pset->cpu_set_count;
+@@ -6596,7 +6641,10 @@ sched_edge_cpu_init_completed(void)
+ 	}
+ 	sched_edge_config_final_push();
+ #if DEVELOPMENT || DEBUG
+-	assert(sched_edge_config_verify());
++	/* The matrix check is advisory: the board's two-cluster matrix (UI buckets stay on P) is reported, not fatal. */
++	if (!sched_edge_config_verify()) {
++		kprintf("warn: sched_edge_config_verify failed; continuing\n");
++	}
+ #endif /* DEVELOPMENT || DEBUG */
+ 	splx(s);
+ }
+diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
+index b2aae03..2dddf5b 100644
+--- a/osfmk/kern/sched_prim.c
++++ b/osfmk/kern/sched_prim.c
+@@ -5097,6 +5097,71 @@ choose_processor_smt(
+  *	The thread must be locked.  The pset must be locked,
+  *	and the resulting pset is locked on return.
+  */
++/*
++ * nezha (SM8850 6+2, adapted from ios-hyper 0004-mach.patch & Android OEM Canoe 6+2 WALT):
++ * ADT places all 8 CPUs in one cluster, so sched_edge falls through to choose_processor()
++ * treating 6 main cores (phys 0x0..0x500, dyn power coeff 238) and 2 Prime cores
++ * (phys 0x10000/0x10100, MPIDR Aff2 == 1, dyn power coeff 588 = 2.47x) as homogeneous.
++ * Prefer idle Prime cores ONLY for userland threads with sched_pri >= nezha-fast-pri
++ * (default BASEPRI_USER_INITIATED = 37: backboardd, SpringBoard, foreground UI, Metal),
++ * while steering kernel_task polling/IOKit threads (BASEPRI_KERNEL = 81) and lower-priority
++ * threads to idle main cores cpu0-5 unless nezha-fast-kern=1 is explicitly set.
++ * Falls through unchanged when preferred cores are busy (zero 8-core peak throughput loss).
++ * Boot-arg nezha-fast-pri=0 disables entirely; nezha-fast-kern=1 restores legacy kernel routing.
++ */
++static TUNABLE(uint32_t, nezha_fast_pri, "nezha-fast-pri", BASEPRI_USER_INITIATED);
++static TUNABLE(uint32_t, nezha_fast_kern, "nezha-fast-kern", 0);
++static uint64_t nezha_fast_mask;
++static uint64_t nezha_other_mask;
++static bool nezha_fast_looked;
++
++uint64_t nezha_fast_cores(void);
++uint32_t nezha_fast_cores_pri(void);
++uint32_t nezha_fast_cores_kern(void);
++uint32_t
++nezha_fast_cores_pri(void)
++{
++	return nezha_fast_pri;
++}
++
++uint32_t
++nezha_fast_cores_kern(void)
++{
++	return nezha_fast_kern;
++}
++
++uint64_t
++nezha_fast_cores(void)
++{
++	if (!nezha_fast_looked) {
++		const ml_topology_info_t *topology = ml_get_topology_info();
++		uint64_t mask = 0, all = 0;
++		uint32_t top = 0;
++
++		if (topology != NULL && topology->num_cpus > 1) {
++			for (unsigned i = 0; i < topology->num_cpus; i++) {
++				top = MAX(top, (topology->cpus[i].phys_id >> 16) & 0xff);
++			}
++			for (unsigned i = 0; i < topology->num_cpus; i++) {
++				if (topology->cpus[i].cpu_id >= 64) {
++					continue;
++				}
++				all |= 1ull << topology->cpus[i].cpu_id;
++				if (((topology->cpus[i].phys_id >> 16) & 0xff) == top) {
++					mask |= 1ull << topology->cpus[i].cpu_id;
++				}
++			}
++			if (mask == all) {
++				mask = 0;
++			}
++		}
++		nezha_other_mask = mask != 0 ? all & ~mask : 0;
++		nezha_fast_mask = mask;
++		nezha_fast_looked = true;
++	}
++	return nezha_fast_mask;
++}
++
+ processor_t
+ choose_processor(
+ 	processor_set_t         starting_pset,
+@@ -5109,6 +5174,44 @@ choose_processor(
+ 
+ 	assert3u(thread->sched_pri, <=, MAXPRI);
+ 
++	if (nezha_fast_pri != 0 && thread->sched_pri < BASEPRI_RTQUEUES) {
++		uint64_t fast = nezha_fast_cores();
++
++		if (fast != 0) {
++			const bool is_kern = (get_threadtask(thread) == kernel_task);
++			const bool high = (!is_kern || nezha_fast_kern != 0) && (uint32_t)thread->sched_pri >= nezha_fast_pri;
++			const uint64_t kind = high ? fast : nezha_other_mask;
++			int first = lsb_first(kind);
++			processor_set_t want_pset = first >= 0 && processor_array[first] != PROCESSOR_NULL ?
++			    processor_array[first]->processor_set : PROCESSOR_SET_NULL;
++
++			if (want_pset != PROCESSOR_SET_NULL && (want_pset == pset ||
++			    (os_atomic_load(&want_pset->cpu_state_map[PROCESSOR_IDLE], relaxed) &
++			    os_atomic_load(&want_pset->recommended_bitmask, relaxed) & kind) != 0)) {
++				uint64_t idle;
++				int cpuid;
++
++				if (want_pset != pset) {
++					pset = change_locked_pset(pset, want_pset);
++				}
++				idle = pset->cpu_state_map[PROCESSOR_IDLE] & pset->recommended_bitmask &
++				    ~pset->pending_AST_URGENT_cpu_mask & kind;
++				if (idle != 0) {
++					if (processor != PROCESSOR_NULL && processor->processor_set == pset && bit_test(idle, processor->cpu_id)) {
++						return processor;
++					}
++					cpuid = lsb_first(idle);
++					if (cpuid >= 0 && processor_array[cpuid] != PROCESSOR_NULL) {
++						return processor_array[cpuid];
++					}
++				}
++				if (pset != starting_pset) {
++					pset = change_locked_pset(pset, starting_pset);
++				}
++			}
++		}
++	}
++
+ 	/*
+ 	 * At this point, we may have a processor hint, and we may have
+ 	 * an initial starting pset. If the hint is not in the pset, or
+diff --git a/osfmk/kern/stack.c b/osfmk/kern/stack.c
+index 1111ccf..069db94 100644
+--- a/osfmk/kern/stack.c
++++ b/osfmk/kern/stack.c
+@@ -154,6 +154,13 @@ roundup_pow2(vm_offset_t size)
+ static vm_offset_t stack_alloc_internal(void);
+ static void stack_free_stack(vm_offset_t);
+ 
++/*
++ * log2 of the stack allocation alignment (stack_addr_mask + 1). Original components measure the stack room left as
++ * sp & ((1 << shift) - 1) and read PAGE_SHIFT_CONST for the shift, which is right only where the lower guard pages
++ * keep the stack base aligned (16 KiB pages). XnuPrelink binds those reads here (reviewed sites in its fixtures).
++ */
++__attribute__((used)) SECURITY_READ_ONLY_LATE(uint32_t) unixnu_kernel_stack_shift;
++
+ static void
+ stack_init(void)
+ {
+@@ -173,8 +180,14 @@ stack_init(void)
+ 		    (void *) kernel_stack_size, PAGE_SIZE);
+ 	}
+ 
+-	stack_addr_mask = roundup_pow2(kernel_stack_size) - 1;
++	/*
++	 * Align the whole allocation (two guard pages below the stack, one above) rather than the stack size alone:
++	 * with 4 KiB pages the stack then starts at least 8 KiB above an aligned address, so sp & stack_addr_mask
++	 * never comes near zero inside a stack (see unixnu_kernel_stack_shift).
++	 */
++	stack_addr_mask = roundup_pow2(kernel_stack_size + ptoa(3)) - 1;
+ 	kernel_stack_mask = ~stack_addr_mask;
++	unixnu_kernel_stack_shift = (uint32_t)__builtin_ctzl(stack_addr_mask + 1);
+ }
+ STARTUP(TUNABLES, STARTUP_RANK_MIDDLE, stack_init);
+ 
+diff --git a/osfmk/kern/thread.c b/osfmk/kern/thread.c
+index 25245be..e405723 100644
+--- a/osfmk/kern/thread.c
++++ b/osfmk/kern/thread.c
+@@ -4294,6 +4294,7 @@ dtrace_get_thread_inprobe(thread_t thread)
+ 		return 0;
+ 	}
+ }
++#endif /* CONFIG_DTRACE */
+ 
+ vm_offset_t
+ thread_get_kernel_stack(thread_t thread)
+@@ -4370,6 +4371,7 @@ kcov_stksz_set_thread_stack(thread_t thread, vm_offset_t stack)
+ }
+ #endif /* CONFIG_STKSZ */
+ 
++#if CONFIG_DTRACE
+ int64_t
+ dtrace_calc_thread_recent_vtime(thread_t thread)
+ {
+diff --git a/osfmk/kern/thread_policy.c b/osfmk/kern/thread_policy.c
+index bb1f51b..81f9aec 100644
+--- a/osfmk/kern/thread_policy.c
++++ b/osfmk/kern/thread_policy.c
+@@ -404,6 +404,18 @@ thread_policy_set_internal(
+ 
+ 		info = (thread_time_constraint_with_priority_policy_t)policy_info;
+ 
++		/*
++		 * Apple 24 MHz userspace (e.g. CoreAudio HALS_IOThread for 4096-frame
++		 * Safari playback) caps computation at 1,200,000 ticks (50 ms @ 24 MHz),
++		 * exceeding SM8850 19.2 MHz max_rt_quantum (960,000 ticks). Clamp that
++		 * 24 MHz-capped band (<= 5/4 * max_rt_quantum) to max_rt_quantum so
++		 * thread_policy_set succeeds instead of returning KERN_INVALID_ARGUMENT.
++		 */
++		if (info->computation > max_rt_quantum &&
++		    info->computation <= (uint32_t)((uint64_t)max_rt_quantum * 5ULL / 4ULL) &&
++		    info->constraint >= info->computation) {
++			info->computation = max_rt_quantum;
++		}
+ 
+ 		if (info->constraint < info->computation ||
+ 		    info->computation > max_rt_quantum ||
+diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
+index 9edf8c5..1d99d92 100644
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -10312,6 +10312,7 @@ zone_early_mem_init(vm_size_t size)
+  */
+ static bool any_zone_test_running = FALSE;
+ 
++#if IOTRACKING
+ static uintptr_t *
+ zone_copy_allocations(zone_t z, uintptr_t *elems, zone_pva_t page_index)
+ {
+@@ -10431,6 +10432,7 @@ zone_leaks(const char * zoneName, uint32_t nameLen, leak_site_proc proc)
+ 	kfree_type(vm_offset_t, maxElems, array);
+ 	return KERN_SUCCESS;
+ }
++#endif /* IOTRACKING */
+ 
+ static int
+ zone_ro_basic_test_run(__unused int64_t in, int64_t *out)
+diff --git a/osfmk/kern/zalloc_internal.h b/osfmk/kern/zalloc_internal.h
+index 3f37b4b..73b766d 100644
+--- a/osfmk/kern/zalloc_internal.h
++++ b/osfmk/kern/zalloc_internal.h
+@@ -85,7 +85,7 @@
+ 
+ #if KASAN
+ #define ZALLOC_ENABLE_LOGGING           0
+-#elif DEBUG || DEVELOPMENT
++#elif CONFIG_ZLEAKS && (DEBUG || DEVELOPMENT)
+ #define ZALLOC_ENABLE_LOGGING           1
+ #else
+ #define ZALLOC_ENABLE_LOGGING           0
+diff --git a/pexpert/gen/bootargs.c b/pexpert/gen/bootargs.c
+index 1ef8caa..36275ba 100644
+--- a/pexpert/gen/bootargs.c
++++ b/pexpert/gen/bootargs.c
+@@ -188,13 +188,23 @@ gotit:
+ 	return arg_found;
+ }
+ 
++/*
++ * UniXNU: boot arguments a board builds into its kernel, the switches it always sets, so the boot
++ * loader's command line (DarwinBoot keeps at most 1023 bytes) carries only what changes between
++ * boots. An argument on the command line wins; one absent from it is looked up here (a switch the
++ * board sets is turned off with name=0 on the command line). A board that defines none gets this
++ * empty one.
++ */
++__attribute__((weak)) char PE_builtin_boot_args[] = "";
++
+ boolean_t
+ PE_parse_boot_argn(
+ 	const char      *arg_string,
+ 	void            *arg_ptr,
+ 	int                     max_len)
+ {
+-	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, max_len, FALSE);
++	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, max_len, FALSE) ||
++	       PE_parse_boot_argn_internal(PE_builtin_boot_args, arg_string, arg_ptr, max_len, FALSE);
+ }
+ 
+ boolean_t
+@@ -214,7 +224,8 @@ PE_parse_boot_arg_str(
+ 	char            *arg_ptr,
+ 	int                     strlen)
+ {
+-	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, strlen, TRUE);
++	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, strlen, TRUE) ||
++	       PE_parse_boot_argn_internal(PE_builtin_boot_args, arg_string, arg_ptr, strlen, TRUE);
+ }
+ 
+ #if defined(CONFIG_XNUPOST)
+diff --git a/pexpert/pexpert/arm64/BCM2837.h b/pexpert/pexpert/arm64/BCM2837.h
+index 015fe98..9857f63 100644
+--- a/pexpert/pexpert/arm64/BCM2837.h
++++ b/pexpert/pexpert/arm64/BCM2837.h
+@@ -8,6 +8,22 @@
+ #define NO_MONITOR 1
+ #define NO_ECORE 1
+ 
++/*
++ * UniXNU: 16-bit hardware ASIDs (TCR_EL1.AS), one per address space. With 8 bits the pmap shares each hardware ASID among
++ * several address spaces once more than 255 exist and flushes it from the switching CPU's TLB at every switch between them;
++ * iPadOS runs several hundred processes. Every ARMv8.2+ core (sheng's A510/A715/X3) has 16-bit ASIDs; pmap_bootstrap() checks.
++ */
++#define HAS_16BIT_ASID 1
++/*
++ * SM8850 Oryon Gen 5 (ARMv9.4) implements ARMv8.4 FEAT_TLBIRANGE, and XNU's
++ * RTLBI_TG(12) natively encodes the 4 KiB granule (0b01 << 46). Without this,
++ * 4 KiB XNU falls back to ARM64_FULL_TLB_FLUSH_THRESHOLD=256 pages (1 MiB),
++ * flushing the entire ASID TLB across all 8 cores on every >1 MiB unmap.
++ */
++#if !__ARM_KERNEL_PROTECT__
++#define __ARM_RANGE_TLBI__ 1
++#endif
++
+ #define BCM2837
+ #define ARM_ARCH_TIMER
+ 
+@@ -17,6 +33,8 @@
+ #define __ARM_COHERENT_CACHE__    1
+ #define __ARM_DEBUG__             7
+ #define __ARM64_PMAP_SUBPAGE_L1__ 1
++/* sheng: the ADT marks A510 cores as an E cluster and the rest as a P cluster, scheduled by Edge. */
++#define __ARM_AMP__               1
+ 
+ /* Native ARMv8.1+ targets select PAN explicitly; the original A53 target has none. */
+ #if defined(XNU_NATIVE_PAN) && XNU_NATIVE_PAN

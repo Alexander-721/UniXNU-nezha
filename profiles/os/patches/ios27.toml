@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Ordered OS-scope XNU patch series for ios27 (24A446 / iPhone14,4, xnu-12377).
+
+schema_version = 1
+os = "ios27"
+xnu = "xnu-12377"
+patch_root = "external/unixnu"
+
+[[patch]]
+file = "patches/xnu-12377/zzz-boot-progress.patch"
+sha256 = "2e765b4416bab549027a7024c4777b003ca833b80addcc29daafbbcf65241e28"
+reason = "Shared Darwin 26 / boot-progress OS profile patch applied after soc: patches."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK or iOS 27 OS profile upgrade"
+origin = "UniXNU:patches/xnu-12377/zzz-boot-progress.patch@042e974199c8"
+
+[[patch]]
+file = "patches/xnu-12377/darwin26-syscalls.patch"
+sha256 = "2ab24cdeccf66df94590b6054eeec54054769e59c99769859a557f3eb385d438"
+reason = "Shared Darwin 26 / boot-progress OS profile patch applied after soc: patches."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK or iOS 27 OS profile upgrade"
+origin = "UniXNU:patches/xnu-12377/darwin26-syscalls.patch@042e974199c8"
+
+[[patch]]
+file = "patches/xnu-12377/darwin26-kpi.patch"
+sha256 = "ff00540665aadcf36caa3a42c81f6b2456d710171caf49a43146ceb42dd609a3"
+reason = "Shared Darwin 26 / boot-progress OS profile patch applied after soc: patches."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK or iOS 27 OS profile upgrade"
+origin = "UniXNU:patches/xnu-12377/darwin26-kpi.patch@042e974199c8"
+
+[[patch]]
+file = "patches/xnu-12377/darwin26-shared-region.patch"
+sha256 = "2f936e9d87d2724f569e43e1847c13a3cd4859eb0ec0f8fbb6956ae1bd779723"
+reason = "Shared Darwin 26 / boot-progress OS profile patch applied after soc: patches."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK or iOS 27 OS profile upgrade"
+origin = "UniXNU:patches/xnu-12377/darwin26-shared-region.patch@042e974199c8"
+
+[[patch]]
+file = "native-topology-v3-compat.patch"
+root = "profiles/os/patches"
+sha256 = "52404af1217e339a5e4d91fc12fabac3cfcd9887e972ccd9c263f4bd669382d6"
+reason = "iOS 27 (24A446 / iPhone14,4) ABI compatibility patch required for prelinked ApplePMGR/AppleARMPlatform/AppleImage4."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK upgrade or iOS 27 OS profile upstreaming"
+origin = "profiles/os/patches/native-topology-v3-compat.patch"
+
+[[patch]]
+file = "iokit-platform-function-client.patch"
+root = "profiles/os/patches"
+sha256 = "2df2a790f542805f5f0665d3269ace62c12d2cb6b7c38ae3eb7fdad520ff444d"
+reason = "iOS 27 (24A446 / iPhone14,4) ABI compatibility patch required for prelinked ApplePMGR/AppleARMPlatform/AppleImage4."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK upgrade or iOS 27 OS profile upstreaming"
+origin = "profiles/os/patches/iokit-platform-function-client.patch"
+
+[[patch]]
+file = "image4-v2-no-monitor.patch"
+root = "profiles/os/patches"
+sha256 = "493c3ab47fbb73db381f0385fa39a27b7b3a745a3c75efd6a781935fdb21107b"
+reason = "iOS 27 (24A446 / iPhone14,4) ABI compatibility patch required for prelinked ApplePMGR/AppleARMPlatform/AppleImage4."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK upgrade or iOS 27 OS profile upstreaming"
+origin = "profiles/os/patches/image4-v2-no-monitor.patch"

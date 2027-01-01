@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# YouNiXNU OS Profile for iOS 27.0.1 (build 24A446, iPhone14,4 / D16AP, arm64e, 4 KiB pages).
+
+schema_version = 1
+
+[os]
+id = "ios27"
+family = "ios"
+version = "27.0.1"
+build = "24A446"
+abi_version = "27.0"
+xnu_generation = "xnu-12377"
+xnu_upstream_tag = "xnu-12377.121.6"
+display_name = "iOS 27.0.1 (24A446)"
+
+[kernel]
+default_configuration = "DEVELOPMENT"
+make_args = [
+    "DEPLOYMENT_TARGET_FLAGS=-miphoneos-version-min=27.0 -DXNU_TARGET_OS_IOS",
+    "DEPLOYMENT_LINKER_FLAGS=-Wl,-ios_version_min,27.0",
+]
+driverkit_tag = "xnu-12377.121.6"
+trustcache_tag = "xnu-8796.101.5"
+boot_args = []
+config_fragments = [
+    "external/unixnu/profiles/arch/arm64e/configs/common.config",
+    "profiles/os/configs/ios27.config",
+]
+patch_series = "patches/ios27.toml"
+
+[components]
+required = []
+archive_order = []
+
+[external_inputs]
+required = [
+    "KernelCache",
+    "DeviceTree",
+    "StaticTrustCache",
+    "Cryptex1,SystemTrustCache",
+]
+notes = "External Apple IPSW/KernelCache/TrustCache inputs remain outside Git; verified donor profile is ios-27.0.1-24A446-iphone14-4 (iPhone14,4 / D16AP)."
+
+[vars]
+OS_DARWIN_VERSION = "25.5.0"
+OS_XNU_TARGET = "ios"
+OS_DONOR_PRODUCT = "iPhone14,4"
+OS_DONOR_DEVICE_CLASS = "d16ap"
+OS_DONOR_CHIP_ID = 33040
+OS_DONOR_BOARD_ID = 8
+OS_XNU_UPSTREAM_COMMIT = "ac9718fb1af618d5ce8678d0dc6e8a58f252216f"

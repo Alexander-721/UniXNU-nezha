@@ -24,7 +24,7 @@ def main():
     OUT.mkdir(parents=True,exist_ok=True)
     device=Path(os.environ['UNIXNU_DEVICE']).resolve()
     component=device/'components/PaganiHaptics'
-    soc=device/'components/sm8850/kits/Sm8850SpmiV8'
+    soc=device/'soc/kits/Sm8850SpmiV8'
     source=ROOT/'kits/nezha/haptics27'
     helper=module('haptics_compile',ROOT/'scripts/build-sheng-source-drivers.py')
     headers=module('haptics_headers',ROOT/'scripts/prepare-storage-headers.py').prepare(
@@ -41,7 +41,7 @@ def main():
                                  'NezhaHapticsRuntime.cpp','NezhaHapticsIOS.cpp','NezhaHapticsReady.cpp',
                                  'NezhaHapticsClock.cpp','NezhaHapticsTask.c']]
     additions=['-I',str(OUT/'headers/include'),'-idirafter',str(Path(headers['sdk'])/'System/Library/Frameworks/Kernel.framework/Versions/A/Headers'),
-               '-I',str(ROOT/'.cache/xnu-work/osfmk'),'-I',str(device/'components'),'-I',str(device/'components/sm8850/kits'),
+               '-I',str(ROOT/'.cache/xnu-work/osfmk'),'-I',str(device/'components'),'-I',str(device/'soc/kits'),
                '-I',str(source),'-I',str(ROOT/'drivers/QcomXnuUsbDebug/include'),
                '-mgeneral-regs-only','-Oz','-fno-sanitize=signed-integer-overflow','-Wno-unknown-warning-option']
     rows=[];objects=[];errors=[]

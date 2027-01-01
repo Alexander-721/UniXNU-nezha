@@ -1,0 +1,588 @@
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
+index 4e69064..467189d 100644
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -181,6 +181,11 @@ extern lck_mtx_t vm_swap_data_lock;
+ extern int vm_swapfile_create_thread_running;
+ extern int vm_swapfile_gc_thread_running;
+ extern uint32_t cl_sparse_push_error;
++/* The selected Nezha power archive owns its worker and Data logger. Normal
++ * shutdown must join that owner while Data is still mounted; the later
++ * power-plane systemWillShutdown notification follows VFS unmount. */
++extern int nezha_power27_prepare_shutdown(void);
++extern void nezha_ls_store_mark_shutdown_health(void);
+ 
+ int
+ reboot_kernel(int howto, char *message)
+@@ -263,6 +268,17 @@ reboot_kernel(int howto, char *message)
+ 			halt_log_enter("shutdown.trace", 0, mach_absolute_time() - startTime);
+ 		}
+ 
++		/* The existing worker performs its one drain and closes the existing
++		 * logger. Do not repeat it here or unmount beneath a running owner. */
++		nezha_ls_store_mark_shutdown_health();
++		int nezha_power_error = nezha_power27_prepare_shutdown();
++		if (nezha_power_error != 0) {
++			printf("NEZHA27 POWER: before-unmount owner still active, error=%d\n",
++			    nezha_power_error);
++			return nezha_power_error;
++		}
++		printf("NEZHA27 POWER: before-unmount owner ended; log result retained\n");
++
+ 		IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationStageRootUnmount);
+ 
+ 		if (cl_sparse_push_error) {
+diff --git a/bsd/miscfs/bindfs/bind_vfsops.c b/bsd/miscfs/bindfs/bind_vfsops.c
+index 646bd33..c75bcd9 100644
+--- a/bsd/miscfs/bindfs/bind_vfsops.c
++++ b/bsd/miscfs/bindfs/bind_vfsops.c
+@@ -117,18 +117,44 @@ bindfs_stable_boot_fsid(struct mount *mp)
+ 	}
+ }
+ 
++static uint64_t
++bindfs_splitmix64(uint64_t x)
++{
++	x += 0x9e3779b97f4a7c15ULL;
++	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
++	x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
++	return x ^ (x >> 31);
++}
++
++/*
++ * Synthesize a deterministic, reboot-stable RFC 4122 v5 volume UUID for a bindfs
++ * mount from the underlying filesystem UUID and the mountpoint path. LaunchServices
++ * and CoreServicesInternal rely on ATTR_VOL_UUID + ATTR_CMN_FULLPATH to match
++ * persisted containers (e.g. /Applications, /System/Library/CoreServices) across boots.
++ */
+ static void
+-bindfs_stable_boot_uuid(const char *mntonname, uuid_t out)
++bindfs_derive_uuid(const uuid_t lower_uuid, int has_lower_uuid, const char *mnton, uuid_t out_uuid)
+ {
+-	const uint64_t hi = bindfs_fnv1a64("unixnu-bindfs-vol-uuid-hi:", mntonname);
+-	const uint64_t lo = bindfs_fnv1a64("unixnu-bindfs-vol-uuid-lo:", mntonname);
+-	for (int i = 0; i < 8; ++i) {
+-		out[i] = (uint8_t)(hi >> (56 - i * 8));
+-		out[8 + i] = (uint8_t)(lo >> (56 - i * 8));
+-	}
+-	/* RFC 4122 v5 + standard variant */
+-	out[6] = (uint8_t)((out[6] & 0x0Fu) | 0x50u);
+-	out[8] = (uint8_t)((out[8] & 0x3Fu) | 0x80u);
++	uint64_t h0 = 0xcbf29ce484222325ULL ^ 0x4e455a4841424e44ULL;
++	uint64_t h1 = 0x84222325cbf29ce4ULL ^ 0x564f4c5555494431ULL;
++	if (has_lower_uuid) {
++		for (size_t i = 0; i < sizeof(uuid_t); ++i) {
++			h0 = (h0 ^ (uint64_t)lower_uuid[i]) * 0x100000001b3ULL;
++			h1 = (h1 ^ (uint64_t)(lower_uuid[i] ^ 0x5au)) * 0x100000001b3ULL;
++		}
++	}
++	const size_t n = mnton ? strnlen(mnton, MAXPATHLEN) : 0;
++	for (size_t i = 0; i < n; ++i) {
++		const uint8_t b = (uint8_t)mnton[i];
++		h0 = (h0 ^ (uint64_t)b) * 0x100000001b3ULL;
++		h1 = (h1 ^ (uint64_t)(b + (uint8_t)i)) * 0x100000001b3ULL;
++	}
++	h0 = bindfs_splitmix64(h0 ^ ((uint64_t)n << 32));
++	h1 = bindfs_splitmix64(h1 ^ (uint64_t)n ^ 0xa5a5a5a55a5a5a5aULL);
++	memcpy(out_uuid, &h0, 8);
++	memcpy(out_uuid + 8, &h1, 8);
++	out_uuid[6] = (uint8_t)((out_uuid[6] & 0x0fu) | 0x50u);
++	out_uuid[8] = (uint8_t)((out_uuid[8] & 0x3fu) | 0x80u);
+ }
+ 
+ #define BINDFS_ENTITLEMENT "com.apple.private.bindfs-allow"
+@@ -147,6 +173,9 @@ bindfs_vfs_getlowerattr(mount_t mp, struct vfs_attr * vfap, vfs_context_t ctx)
+ 	VFSATTR_WANTED(vfap, f_files);
+ 	VFSATTR_WANTED(vfap, f_ffree);
+ 	VFSATTR_WANTED(vfap, f_capabilities);
++	VFSATTR_WANTED(vfap, f_uuid);
++	VFSATTR_WANTED(vfap, f_create_time);
++	VFSATTR_WANTED(vfap, f_attributes);
+ 
+ 	return vfs_getattr(mp, vfap, ctx);
+ }
+@@ -273,6 +302,8 @@ bindfs_mount(struct mount * mp, __unused vnode_t devvp, user_addr_t user_data, v
+ 	vfs_setfsprivate(mp, xmp);
+ 	vfs_getnewfsid(mp);
+ 	vfs_setlocklocal(mp);
++	/* Paths from file IDs (fsgetpath, volfs): mount_lookupby_volfsid only finds a mount that says it can. See bindfs_vget. */
++	mp->mnt_kern_flag |= MNTK_PATH_FROM_ID;
+ 
+ 	/* fill in the stat block */
+ 	sp = vfs_statfs(mp);
+@@ -464,16 +495,14 @@ bindfs_vfs_getattr(struct mount * mp, struct vfs_attr * vfap, vfs_context_t ctx)
+ 	capabilities.capabilities[VOL_CAPABILITIES_FORMAT] = VOL_CAP_FMT_FAST_STATFS | VOL_CAP_FMT_HIDDEN_FILES;
+ 	capabilities.valid[VOL_CAPABILITIES_FORMAT]        = VOL_CAP_FMT_FAST_STATFS | VOL_CAP_FMT_HIDDEN_FILES;
+ 
+-	if (bindfs_vfs_getlowerattr(vnode_mount(bind_mp->bindm_lowerrootvp), &vfa, ctx) == 0) {
++	int lower_ok = (bindfs_vfs_getlowerattr(vnode_mount(bind_mp->bindm_lowerrootvp), &vfa, ctx) == 0);
++	if (lower_ok) {
+ 		if (VFSATTR_IS_SUPPORTED(&vfa, f_capabilities)) {
+ 			memcpy(&capabilities, &vfa.f_capabilities, sizeof(capabilities));
+-			/* don't support vget */
+-			capabilities.capabilities[VOL_CAPABILITIES_FORMAT] &= ~(VOL_CAP_FMT_PERSISTENTOBJECTIDS | VOL_CAP_FMT_PATH_FROM_ID);
+-
++			/* File IDs are the lower file system's and bindfs_vget resolves them, so its persistent object IDs and paths
++			 * from IDs are kept (CoreFoundation gives no file ID, which LaunchServices records bundles by, without them). */
+ 			capabilities.capabilities[VOL_CAPABILITIES_FORMAT] |= VOL_CAP_FMT_HIDDEN_FILES; /* Always support UF_HIDDEN */
+ 
+-			capabilities.valid[VOL_CAPABILITIES_FORMAT] &= ~(VOL_CAP_FMT_PERSISTENTOBJECTIDS | VOL_CAP_FMT_PATH_FROM_ID);
+-
+ 			capabilities.valid[VOL_CAPABILITIES_FORMAT] |= VOL_CAP_FMT_HIDDEN_FILES; /* Always support UF_HIDDEN */
+ 
+ 			/* dont' support interfaces that only make sense on a writable file system
+@@ -487,7 +516,11 @@ bindfs_vfs_getattr(struct mount * mp, struct vfs_attr * vfap, vfs_context_t ctx)
+ 	}
+ 
+ 	if (VFSATTR_IS_ACTIVE(vfap, f_create_time)) {
+-		VFSATTR_RETURN(vfap, f_create_time, tzero);
++		struct timespec ctime = {.tv_sec = 1700000000, .tv_nsec = 0};
++		if (lower_ok && VFSATTR_IS_SUPPORTED(&vfa, f_create_time) && vfa.f_create_time.tv_sec != 0) {
++			ctime = vfa.f_create_time;
++		}
++		VFSATTR_RETURN(vfap, f_create_time, ctime);
+ 	}
+ 
+ 	if (VFSATTR_IS_ACTIVE(vfap, f_modify_time)) {
+@@ -544,35 +577,44 @@ bindfs_vfs_getattr(struct mount * mp, struct vfs_attr * vfap, vfs_context_t ctx)
+ 		VFSATTR_SET_SUPPORTED(vfap, f_capabilities);
+ 	}
+ 
++	if (VFSATTR_IS_ACTIVE(vfap, f_uuid)) {
++		uuid_t zero_uuid;
++		memset(zero_uuid, 0, sizeof(zero_uuid));
++		const int has_lower_uuid = (lower_ok && VFSATTR_IS_SUPPORTED(&vfa, f_uuid));
++		bindfs_derive_uuid(has_lower_uuid ? vfa.f_uuid : zero_uuid, has_lower_uuid,
++		    sp->f_mntonname, vfap->f_uuid);
++		VFSATTR_SET_SUPPORTED(vfap, f_uuid);
++	}
++
+ 	if (VFSATTR_IS_ACTIVE(vfap, f_attributes)) {
+ 		vol_attributes_attr_t * volattr = &vfap->f_attributes;
+ 
+-		volattr->validattr.commonattr = 0;
+-		volattr->validattr.volattr    = ATTR_VOL_NAME | ATTR_VOL_CAPABILITIES | ATTR_VOL_ATTRIBUTES;
+-		volattr->validattr.dirattr    = 0;
+-		volattr->validattr.fileattr   = 0;
+-		volattr->validattr.forkattr   = 0;
+-
+-		volattr->nativeattr.commonattr = 0;
+-		volattr->nativeattr.volattr    = ATTR_VOL_NAME | ATTR_VOL_CAPABILITIES | ATTR_VOL_ATTRIBUTES;
+-		volattr->nativeattr.dirattr    = 0;
+-		volattr->nativeattr.fileattr   = 0;
+-		volattr->nativeattr.forkattr   = 0;
+-
+-		if ((bind_mp->bindm_flags & BINDM_FORCE_ROOT) && sp->f_mntonname[0] != '\0') {
+-			volattr->validattr.volattr  |= ATTR_VOL_UUID;
+-			volattr->nativeattr.volattr |= ATTR_VOL_UUID;
++		memset(volattr, 0, sizeof(*volattr));
++		if (lower_ok && VFSATTR_IS_SUPPORTED(&vfa, f_attributes)) {
++			*volattr = vfa.f_attributes;
+ 		}
++		volattr->validattr.commonattr |= ATTR_CMN_NAME | ATTR_CMN_DEVID | ATTR_CMN_FSID |
++		    ATTR_CMN_OBJTYPE | ATTR_CMN_OBJTAG | ATTR_CMN_OBJID | ATTR_CMN_PAROBJID |
++		    ATTR_CMN_CRTIME | ATTR_CMN_MODTIME | ATTR_CMN_CHGTIME | ATTR_CMN_FNDRINFO |
++		    ATTR_CMN_OWNERID | ATTR_CMN_GRPID | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS |
++		    ATTR_CMN_USERACCESS | ATTR_CMN_FILEID | ATTR_CMN_PARENTID | ATTR_CMN_RETURNED_ATTRS |
++		    ATTR_CMN_DOCUMENT_ID | ATTR_CMN_GEN_COUNT | ATTR_CMN_DATA_PROTECT_FLAGS |
++		    ATTR_CMN_FULLPATH;
++		volattr->validattr.volattr    |= ATTR_VOL_FSTYPE | ATTR_VOL_FSTYPENAME | ATTR_VOL_SIGNATURE |
++		    ATTR_VOL_SIZE | ATTR_VOL_SPACEFREE | ATTR_VOL_SPACEAVAIL | ATTR_VOL_IOBLOCKSIZE |
++		    ATTR_VOL_MOUNTPOINT | ATTR_VOL_NAME | ATTR_VOL_MOUNTFLAGS | ATTR_VOL_MOUNTEDDEVICE |
++		    ATTR_VOL_CAPABILITIES | ATTR_VOL_UUID | ATTR_VOL_ATTRIBUTES |
++		    ATTR_VOL_ENCODINGSUSED | ATTR_VOL_MOUNTEXTFLAGS;
++		volattr->validattr.dirattr    |= ATTR_DIR_LINKCOUNT | ATTR_DIR_MOUNTSTATUS;
++		volattr->validattr.fileattr   |= ATTR_FILE_LINKCOUNT | ATTR_FILE_TOTALSIZE |
++		    ATTR_FILE_ALLOCSIZE | ATTR_FILE_IOBLOCKSIZE | ATTR_FILE_DEVTYPE |
++		    ATTR_FILE_DATALENGTH | ATTR_FILE_DATAALLOCSIZE;
++		volattr->nativeattr.volattr   |= ATTR_VOL_NAME | ATTR_VOL_CAPABILITIES |
++		    ATTR_VOL_ATTRIBUTES | ATTR_VOL_UUID;
+ 
+ 		VFSATTR_SET_SUPPORTED(vfap, f_attributes);
+ 	}
+ 
+-	if (VFSATTR_IS_ACTIVE(vfap, f_uuid) &&
+-	    (bind_mp->bindm_flags & BINDM_FORCE_ROOT) && sp->f_mntonname[0] != '\0') {
+-		bindfs_stable_boot_uuid(sp->f_mntonname, vfap->f_uuid);
+-		VFSATTR_SET_SUPPORTED(vfap, f_uuid);
+-	}
+-
+ 	if (VFSATTR_IS_ACTIVE(vfap, f_vol_name)) {
+ 		/* The name of the volume is the same as the directory we mounted on */
+ 		coveredvp = vfs_vnodecovered(mp);
+@@ -604,6 +646,64 @@ bindfs_vfs_start(__unused struct mount * mp, __unused int flags, __unused vfs_co
+ 	return 0;
+ }
+ 
++/*
++ * Lookup by file ID (fsgetpath, volfs paths). LaunchServices records a bundle's files by volume and file ID and resolves them
++ * back through fsgetpath; without a vfs_vget every bundle seen through a bind mount came back unresolvable, so it was registered
++ * with no platform and its plug-ins with no extension point (a widget extension then looks "restricted" to chronod). bindfs
++ * reports the lower file system's file IDs, so: get the lower vnode, take its path relative to the bound root, and look that
++ * path up from our root -- the vnode returned is ours, named and parented under the mount point, as build_path needs. An ID
++ * outside the bound tree is not found.
++ */
++static int
++bindfs_vget(struct mount * mp, ino64_t ino, struct vnode ** vpp, vfs_context_t ctx)
++{
++	struct bind_mount * bindm = MOUNTTOBINDMOUNT(mp);
++	vnode_t lowervp = NULLVP;
++	char * lowerpath = NULL;
++	char * rootpath = NULL;
++	const char * relative = NULL;
++	size_t rootlen;
++	int len, error;
++
++	*vpp = NULLVP;
++	if (bindm == NULL || bindm->bindm_rootvp == NULLVP || bindm->bindm_lowerrootvp == NULLVP) {
++		return ENOTSUP;
++	}
++	error = VFS_VGET(vnode_mount(bindm->bindm_lowerrootvp), ino, &lowervp, ctx);
++	if (error) {
++		return error;
++	}
++	if (lowervp == bindm->bindm_lowerrootvp) {
++		vnode_put(lowervp);
++		error = vnode_get(bindm->bindm_rootvp);
++		if (error == 0) {
++			*vpp = bindm->bindm_rootvp;
++		}
++		return error;
++	}
++	lowerpath = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_NOFAIL);
++	rootpath = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_NOFAIL);
++	len = MAXPATHLEN;
++	error = vn_getpath(lowervp, lowerpath, &len);
++	vnode_put(lowervp);
++	if (error == 0) {
++		len = MAXPATHLEN;
++		error = vn_getpath(bindm->bindm_lowerrootvp, rootpath, &len);
++	}
++	if (error == 0) {
++		rootlen = strlen(rootpath);
++		if (rootlen == 1 && rootpath[0] == '/') {
++			relative = lowerpath + 1;
++		} else if (strncmp(lowerpath, rootpath, rootlen) == 0 && lowerpath[rootlen] == '/') {
++			relative = lowerpath + rootlen + 1;
++		}
++		error = relative && *relative ? vnode_lookupat(relative, VNODE_LOOKUP_NOFOLLOW, vpp, ctx, bindm->bindm_rootvp) : ENOENT;
++	}
++	kfree_data(lowerpath, MAXPATHLEN);
++	kfree_data(rootpath, MAXPATHLEN);
++	return error;
++}
++
+ extern const struct vnodeopv_desc bindfs_vnodeop_opv_desc;
+ 
+ const struct vnodeopv_desc * bindfs_vnodeopv_descs[] = {
+@@ -617,6 +717,7 @@ struct vfsops bindfs_vfsops = {
+ 	.vfs_root               = bindfs_root,
+ 	.vfs_getattr            = bindfs_vfs_getattr,
+ 	.vfs_sync               = bindfs_sync,
++	.vfs_vget               = bindfs_vget,
+ 	.vfs_init               = bindfs_init,
+ 	.vfs_sysctl             = NULL,
+ 	.vfs_setattr            = NULL,
+diff --git a/bsd/vfs/kpi_vfs.c b/bsd/vfs/kpi_vfs.c
+index 75816a5..0e222bf 100644
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -105,6 +105,7 @@
+ #include <sys/user.h>
+ #include <sys/lockf.h>
+ #include <sys/xattr.h>
++#include <pexpert/pexpert.h>
+ #include <sys/kdebug.h>
+ #include <vfs/vfs_disk_conditioner.h>
+ 
+@@ -3738,6 +3739,65 @@ VNOP_CREATE(vnode_t dvp, vnode_t * vpp, struct componentname * cnp, struct vnode
+ 	return _err;
+ }
+ 
++/*
++ * Data protection on a volume without content protection (a UniXNU owner Data volume is an unencrypted APFS volume, MNT_CPROTECT
++ * clear). APFS answers class 0 ("none") for every file there and keeps no class a caller sets, so a daemon that sets one and checks
++ * it back never sees it: PosterBoard creates its poster data store with NSFileProtectionNone (class D), finds the class missing,
++ * judges the store not viable and has no wallpaper. With boot-arg owner-dataprotect=1 a writable volume without content
++ * protection keeps the class a caller sets in an extended attribute, and a file without one reads as class D, which is what an
++ * unencrypted file is. Nothing is encrypted either way.
++ */
++#define NATIVE_DATAPROTECT_XATTR "com.unixnu.dataprotect-class"
++#define NATIVE_DATAPROTECT_CLASS_D 4
++
++static int
++native_dataprotect_emulated(vnode_t vp)
++{
++	static int enabled = -1;
++	if (enabled < 0) {
++		uint32_t value = 0;
++		enabled = PE_parse_boot_argn("owner-dataprotect", &value, sizeof(value)) && value == 1;
++	}
++	mount_t mp = vnode_mount(vp);
++	return enabled && mp != NULL && !(vfs_flags(mp) & MNT_CPROTECT) && !vfs_isrdonly(mp) &&
++	       (vnode_isreg(vp) || vnode_isdir(vp));
++}
++
++static void
++native_dataprotect_getattr(vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx)
++{
++	uint32_t class = 0;
++	size_t size = sizeof(class);
++	uio_t uio = uio_create(1, 0, UIO_SYSSPACE, UIO_READ);
++	if (uio == NULL) {
++		return;
++	}
++	uio_addiov(uio, CAST_USER_ADDR_T(&class), sizeof(class));
++	if (vn_getxattr(vp, NATIVE_DATAPROTECT_XATTR, uio, &size, XATTR_NOSECURITY, ctx) != 0 || class == 0 || class > 7) {
++		class = NATIVE_DATAPROTECT_CLASS_D;
++	}
++	uio_free(uio);
++	vap->va_dataprotect_class = class;
++	VATTR_SET_SUPPORTED(vap, va_dataprotect_class);
++}
++
++/* Keeps the class asked for and takes it out of what the file system is asked to set (which would only drop it). */
++static void
++native_dataprotect_setattr(vnode_t vp, struct vnode_attr *vap, vfs_context_t ctx)
++{
++	uint32_t class = vap->va_dataprotect_class;
++	uio_t uio = uio_create(1, 0, UIO_SYSSPACE, UIO_WRITE);
++	if (uio == NULL) {
++		return;
++	}
++	uio_addiov(uio, CAST_USER_ADDR_T(&class), sizeof(class));
++	if (vn_setxattr(vp, NATIVE_DATAPROTECT_XATTR, uio, XATTR_NOSECURITY, ctx) == 0) {
++		VATTR_SET_SUPPORTED(vap, va_dataprotect_class);
++		VATTR_CLEAR_ACTIVE(vap, va_dataprotect_class);
++	}
++	uio_free(uio);
++}
++
+ #if 0
+ /*
+ *#
+@@ -3925,6 +3985,9 @@ VNOP_GETATTR(vnode_t vp, struct vnode_attr * vap, vfs_context_t ctx)
+ 
+ 	_err = (*vp->v_op[vnop_getattr_desc.vdesc_offset])(&a);
+ 	DTRACE_FSINFO(getattr, vnode_t, vp);
++	if (_err == 0 && VATTR_IS_ACTIVE(vap, va_dataprotect_class) && native_dataprotect_emulated(vp)) {
++		native_dataprotect_getattr(vp, vap, ctx);
++	}
+ 
+ 	return _err;
+ }
+@@ -3953,6 +4016,12 @@ VNOP_SETATTR(vnode_t vp, struct vnode_attr * vap, vfs_context_t ctx)
+ 	a.a_vap = vap;
+ 	a.a_context = ctx;
+ 
++	if (VATTR_IS_ACTIVE(vap, va_dataprotect_class) && native_dataprotect_emulated(vp)) {
++		native_dataprotect_setattr(vp, vap, ctx);
++		if (vap->va_active == 0) {
++			return 0;
++		}
++	}
+ 	_err = (*vp->v_op[vnop_setattr_desc.vdesc_offset])(&a);
+ 	DTRACE_FSINFO(setattr, vnode_t, vp);
+ 
+diff --git a/bsd/vfs/vfs_attrlist.c b/bsd/vfs/vfs_attrlist.c
+index 3d4b4b8..facf2d4 100644
+--- a/bsd/vfs/vfs_attrlist.c
++++ b/bsd/vfs/vfs_attrlist.c
+@@ -692,7 +692,7 @@ static struct getattrlist_attrtab getattrlistbulk_common_extended_tab[] = {
+ 	                         ATTR_CMN_USERACCESS | ATTR_CMN_FILEID | \
+ 	                         ATTR_CMN_PARENTID | ATTR_CMN_RETURNED_ATTRS | \
+ 	                         ATTR_CMN_DOCUMENT_ID | ATTR_CMN_GEN_COUNT | \
+-	                         ATTR_CMN_DATA_PROTECT_FLAGS)
++	                         ATTR_CMN_DATA_PROTECT_FLAGS | ATTR_CMN_FULLPATH)
+ 
+ #define VFS_DFLT_ATTR_CMN_EXT   (ATTR_CMNEXT_PRIVATESIZE | ATTR_CMNEXT_LINKID |  \
+ 	                         ATTR_CMNEXT_NOFIRMLINKPATH | ATTR_CMNEXT_REALDEVID |  \
+diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+index 88a51c4..faabf80 100644
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -2732,9 +2732,17 @@ checkdirs_callback(proc_t p, void * arg)
+ 	 */
+ 	proc_fdlock(p);
+ 	if (fdp->fd_cdir == olddp) {
+-		old_cvp = olddp;
++		/*
++		 * set_rootvnode() lends the global root reference to the kernel
++		 * cwd.  checkdirs() replaces that reference after this callback.
++		 * Moving the borrowed cwd must neither release the old root a
++		 * second time nor keep an extra reference on the new root.
++		 */
++		if (p != kernproc || olddp != rootvnode) {
++			old_cvp = olddp;
++			new_cvp = NULL;
++		}
+ 		fdp->fd_cdir = newdp;
+-		new_cvp = NULL;
+ 	}
+ 	if (fdp->fd_rdir == olddp) {
+ 		old_rvp = olddp;
+@@ -3008,6 +3016,25 @@ out:
+ /*
+  * Do the actual file system unmount.
+  */
++
++/*
++ * Shutdown-only observation. Do not change mount flags, references, wait
++ * policies or return values. The normal console remains available through
++ * the existing USB shutdown observer.
++ */
++extern uint32_t system_inshutdown;
++static void
++nezha_shutdown_unmount_phase(struct mount *mp, const char *phase, int status)
++{
++    if (__atomic_load_n(&system_inshutdown, __ATOMIC_RELAXED) == 0) {
++        return;
++    }
++    printf("NEZHA27 UNMOUNT: phase=%s status=%d path=%.64s refs=%d iter=%d flags=%#x kflags=%#x\n",
++        phase, status, mp->mnt_vfsstat.f_mntonname,
++        (int)mp->mnt_count, (int)mp->mnt_iterref,
++        (unsigned)mp->mnt_flag, (unsigned)mp->mnt_kern_flag);
++}
++
+ int
+ dounmount(struct mount *mp, int flags, int withref, vfs_context_t ctx)
+ {
+@@ -3029,6 +3056,7 @@ dounmount(struct mount *mp, int flags, int withref, vfs_context_t ctx)
+ 	}
+ #endif
+ 
++	nezha_shutdown_unmount_phase(mp, "mount-lock", 0);
+ 	mount_lock(mp);
+ 
+ 	/*
+@@ -3072,6 +3100,7 @@ dounmount(struct mount *mp, int flags, int withref, vfs_context_t ctx)
+ 		 * If any unmounts fail - just leave them dangling.
+ 		 * Avoids recursion.
+ 		 */
++		nezha_shutdown_unmount_phase(mp, "submounts", 0);
+ 		(void) dounmount_submounts(mp, flags | MNT_LNOSUB, ctx);
+ 	}
+ 
+@@ -3083,6 +3112,7 @@ dounmount(struct mount *mp, int flags, int withref, vfs_context_t ctx)
+ 	 * bumping mount_generation causes the cached values
+ 	 * to be invalidated
+ 	 */
++	nezha_shutdown_unmount_phase(mp, "name-cache-lock", 0);
+ 	name_cache_lock();
+ 	mount_generation++;
+ 	name_cache_unlock();
+@@ -3092,16 +3122,20 @@ dounmount(struct mount *mp, int flags, int withref, vfs_context_t ctx)
+ 	 * Drain makes 'mnt_iterref' -ve so on error exit we need to ensure that
+ 	 * 'mnt_iterref' is reset back to 0 by calling mount_iterreset().
+ 	 */
++	nezha_shutdown_unmount_phase(mp, "iteration-drain", 0);
+ 	mount_iterdrain(mp);
+ 
++	nezha_shutdown_unmount_phase(mp, "mount-rwlock", 0);
+ 	lck_rw_lock_exclusive(&mp->mnt_rwlock);
+ 	if (withref != 0) {
+ 		mount_drop(mp, 0);
+ 	}
+ 	error = 0;
+ 	if (forcedunmount == 0) {
++		nezha_shutdown_unmount_phase(mp, "ubc-purge", 0);
+ 		ubc_umount(mp); /* release cached vnodes */
+ 		if ((mp->mnt_flag & MNT_RDONLY) == 0) {
++			nezha_shutdown_unmount_phase(mp, "filesystem-sync", 0);
+ 			error = VFS_SYNC(mp, MNT_WAIT, ctx);
+ 			if (error) {
+ 				mount_iterreset(mp);
+@@ -3114,15 +3148,18 @@ dounmount(struct mount *mp, int flags, int withref, vfs_context_t ctx)
+ 		}
+ 	}
+ 
++	nezha_shutdown_unmount_phase(mp, "iokit-notify", 0);
+ 	IOBSDMountChange(mp, kIOMountChangeUnmount);
+ 
+ #if CONFIG_TRIGGERS
++	nezha_shutdown_unmount_phase(mp, "nested-triggers", 0);
+ 	vfs_nested_trigger_unmounts(mp, flags, ctx);
+ 	did_vflush = 1;
+ #endif
+ 	if (forcedunmount) {
+ 		lflags |= FORCECLOSE;
+ 	}
++	nezha_shutdown_unmount_phase(mp, "vnode-flush", 0);
+ 	error = vflush(mp, NULLVP, SKIPSWAP | SKIPSYSTEM  | SKIPROOT | lflags);
+ 	if ((forcedunmount == 0) && error) {
+ 		mount_iterreset(mp);
+@@ -3133,7 +3170,9 @@ dounmount(struct mount *mp, int flags, int withref, vfs_context_t ctx)
+ 		goto out;
+ 	}
+ 
++	nezha_shutdown_unmount_phase(mp, "filesystem-unmount", 0);
+ 	error = VFS_UNMOUNT(mp, flags, ctx);
++	nezha_shutdown_unmount_phase(mp, "filesystem-return", error);
+ 	if (error) {
+ 		mount_iterreset(mp);
+ 		mount_lock(mp);
+@@ -3159,7 +3198,9 @@ dounmount(struct mount *mp, int flags, int withref, vfs_context_t ctx)
+ 		vnode_put(devvp);
+ 	}
+ 	lck_rw_done(&mp->mnt_rwlock);
++	nezha_shutdown_unmount_phase(mp, "mount-list-remove", 0);
+ 	mount_list_remove(mp);
++	nezha_shutdown_unmount_phase(mp, "mount-rwlock", 0);
+ 	lck_rw_lock_exclusive(&mp->mnt_rwlock);
+ 
+ 	/* mark the mount point hook in the vp but not drop the ref yet */
+@@ -3171,6 +3212,7 @@ dounmount(struct mount *mp, int flags, int withref, vfs_context_t ctx)
+ 		 * undergoing forced unmounts. Since we hold a usecount, the
+ 		 * vnode cannot be reused (it can, however, still be terminated)
+ 		 */
++		nezha_shutdown_unmount_phase(mp, "covered-vnode", 0);
+ 		vnode_getalways(coveredvp);
+ 		vnode_lock_spin(coveredvp);
+ 
+@@ -3187,6 +3229,7 @@ dounmount(struct mount *mp, int flags, int withref, vfs_context_t ctx)
+ 	mp->mnt_vtable->vfc_refcount--;
+ 	mount_list_unlock();
+ 
++	nezha_shutdown_unmount_phase(mp, "name-cache-purge", 0);
+ 	cache_purgevfs(mp);     /* remove cache entries for this file sys */
+ 	vfs_event_signal(NULL, VQ_UNMOUNT, (intptr_t)NULL);
+ 	mount_lock(mp);
+@@ -3203,12 +3246,14 @@ dounmount(struct mount *mp, int flags, int withref, vfs_context_t ctx)
+ 		mp->mnt_lflag &= ~MNT_LWAIT;
+ 		wakeup((caddr_t)mp);
+ 	}
++	nezha_shutdown_unmount_phase(mp, "reference-drain", 0);
+ 	mount_refdrain(mp);
+ 
+ 	/* free disk_conditioner_info structure for this mount */
+ 	disk_conditioner_unmount(mp);
+ 
+ out:
++	nezha_shutdown_unmount_phase(mp, "out", error);
+ 	if (mp->mnt_lflag & MNT_LWAIT) {
+ 		mp->mnt_lflag &= ~MNT_LWAIT;
+ 		needwakeup = 1;
+@@ -11283,18 +11328,12 @@ unionread:
+ 		}
+ 	}
+ 	/*
+-	 * A directory of the root SystemOS-over-OS union mount (VROOT + MNT_ROOTFS) is continued in the directory below it on the
+-	 * call that finds no more entries (above). Reporting the end of the upper directory with entries still to come let a caller
+-	 * stop before that call: getdirentries64 passes it on as GETDIRENTRIES64_EOF, which libc's readdir trusts, so a subdirectory
+-	 * listed only the upper volume's entries (a macOS framework bundle on SystemOS showed "Versions" and none of root's "Resources",
+-	 * and CoreImage.framework missed lower-OS Info.plist/ci_*.metallib). Scoped strictly to the root union mount so non-root HAL
+-	 * union overlays preserve single-load semantics.
++	 * A directory of any union mount (including stacked non-root bindfs overlays such as /System/Library/Audio/Plug-Ins/HAL,
++	 * /Library/Audio/Tunings/AID8001/VAD, /Applications, /System/Library/CoreServices, /usr/lib, /usr/libexec, and
++	 * ApplePushService.framework) is continued in the directory below it on the call that finds no more entries (above).
++	 * Reporting GETDIRENTRIES64_EOF on the upper directory causes libc readdir() to stop before traversing stacked layers.
+ 	 */
+-	if (*eofflag && (vp->v_mount->mnt_flag & MNT_UNION) &&
+-	    vp->v_mount->mnt_vnodecovered != NULLVP && (vp->v_mount->mnt_vnodecovered->v_flag & VROOT) &&
+-	    vp->v_mount->mnt_vnodecovered->v_mount != NULL &&
+-	    (vp->v_mount->mnt_vnodecovered->v_mount->mnt_flag & MNT_ROOTFS) &&
+-	    (user_ssize_t)bufsize != uio_resid(auio)) {
++	if (*eofflag && (vp->v_mount->mnt_flag & MNT_UNION) && (user_ssize_t)bufsize != uio_resid(auio)) {
+ 		*eofflag = 0;
+ 	}
+ #endif /* CONFIG_UNION_MOUNTS */

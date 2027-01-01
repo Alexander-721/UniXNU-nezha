@@ -1,6 +1,6 @@
 # Non-Destructive Dual-Boot Architecture (`nezha`)
 
-Xiaomi 17 Ultra (`nezha`) runs Android HyperOS as the primary operating system and boots iOS/iPadOS via UniXNU without repartitioning UFS or erasing Android user data.
+Xiaomi 17 Ultra (`nezha`) runs Android HyperOS as the primary operating system and boots iOS 27 via YouNiXNU without repartitioning UFS or erasing Android user data.
 
 ## Core Safety Principles
 

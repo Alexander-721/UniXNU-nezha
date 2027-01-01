@@ -1,11 +1,10 @@
-# Local overrides and build/cache outputs
-local.toml
-local/
-.cache/
-build/
+# Build outputs and caches
 out/
+build/
+.cache/
+.uni/
+local/
 private/
-target/
 __pycache__/
 *.pyc
 *.pyo
@@ -13,17 +12,21 @@ __pycache__/
 *.a
 *.so
 *.dylib
-*.efi
-*.dll
+*.macho
 *.img
-*.dmg
-*.ipsw
-*.ipa
 *.dtb
-*.dtbo
+*.adt
+*.vroot
 *.dbr
+*.zip
+*.tar.gz
+*.zst
+
+# Local overrides, credentials, and device-specific generated files
+local.toml
 *.pem
 *.key
 *.p12
-*.bundle
+*.mobileprovision
 uefi/nezhaPkg/Drivers/NezhaPinnedBootDxe/PinnedConfig.h
+.DS_Store

@@ -1,5 +1,3 @@
-# Existing UniXNU SMP and myron Aff2 changes; validate/port against xnu12377 before build.
+# SM8850 SoC patches for YouNiXNU uck-12377 (native-smp-wide-affinity absorbed into UCK 45500b36d1)
 native-smp-secondary.patch
-native-smp-wide-affinity.patch
-# Shared conditional PMGR call site required by upstream OS boot-progress patch; no SM8550 MMIO.
 sheng-platform-power.patch

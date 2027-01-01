@@ -1,0 +1,199 @@
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -169,6 +169,27 @@
+ 	.clusters = topology_cluster_array,
+ };
+ 
++#if XNU_TOPOLOGY_V3_COMPAT
++#include <arm/topology_v3_compat.h>
++SECURITY_READ_ONLY_LATE(static unixnu_topology_cpu_v3_t) topology_cpu_v3[MAX_CPUS];
++SECURITY_READ_ONLY_LATE(static unixnu_topology_cluster_v3_t) topology_cluster_v3[MAX_CPU_CLUSTERS];
++SECURITY_READ_ONLY_LATE(static unixnu_topology_info_v3_t) topology_info_v3;
++SECURITY_READ_ONLY_LATE(static unsigned int) topology_soc_die_ids[MAX_CPUS];
++static void
++unixnu_sync_topology_v3(void)
++{
++    unixnu_topology_copy_v3(&topology_info, topology_soc_die_ids,
++        &topology_info_v3, topology_cpu_v3, topology_cluster_v3);
++}
++/* Prelink binds this entry after LTO; it has no native C caller. */
++const unixnu_topology_info_v3_t *unixnu_ml_get_topology_info_v3(void) __attribute__((used));
++const unixnu_topology_info_v3_t *
++unixnu_ml_get_topology_info_v3(void)
++{
++    return topology_info_v3.version == 3 ? &topology_info_v3 : NULL;
++}
++#endif
++
+ _Atomic unsigned int cluster_type_num_active_cpus[MAX_CPU_TYPES];
+ 
+ /**
+@@ -1214,6 +1235,9 @@
+ 		topology_info.max_cpu_id = MAX(topology_info.max_cpu_id, cpu->cpu_id);
+ 
+ 		cpu->die_id = (int)ml_readprop(child, "die-id", 0);
++#if XNU_TOPOLOGY_V3_COMPAT
++		topology_soc_die_ids[cpu->cpu_id] = (unsigned int)ml_readprop(child, "soc-die-id", 0);
++#endif
+ 		topology_info.max_die_id = MAX(topology_info.max_die_id, cpu->die_id);
+ 
+ 		cpu->phys_id = (uint32_t)ml_readprop(child, "reg", ML_READPROP_MANDATORY);
+@@ -1352,6 +1376,9 @@
+ 	__builtin_arm_wsr64("TPIDR_EL0", tpidr_el0);
+ 
+ 	__builtin_arm_wsr64("TPIDRRO_EL0", 0);
++#if XNU_TOPOLOGY_V3_COMPAT
++	unixnu_sync_topology_v3();
++#endif
+ }
+ 
+ const ml_topology_info_t *
+@@ -1385,6 +1412,9 @@
+ 			cluster->cpm_IMPL_regs = (vm_offset_t)ml_io_map(cluster->cpm_IMPL_pa, cluster->cpm_IMPL_len);
+ 		}
+ 	}
++#if XNU_TOPOLOGY_V3_COMPAT
++	unixnu_sync_topology_v3();
++#endif
+ }
+ 
+ __mockable unsigned int
+@@ -1642,6 +1672,9 @@
+ 		}
+ 		topology_info.cpus[cpu_id].cpu_pset_id = processor_array[cpu_id]->processor_set->pset_id;
+ 	}
++#if XNU_TOPOLOGY_V3_COMPAT
++	unixnu_sync_topology_v3();
++#endif
+ }
+ STARTUP(SCHED, STARTUP_RANK_SECOND, ml_bootstrap_processors);
+ 
+--- /dev/null
++++ b/osfmk/arm/topology_v3_compat.h
+@@ -0,0 +1,126 @@
++/* Optional Darwin 27 consumer view of the native v2 CPU topology.
++ * The canonical scheduler/ArmCpu structures keep their original ABI.
++ * soc_die_id follows the ADT property, whose documented parser default is 0.
++ * Updated only during serialized bootstrap, before late read-only lockdown.
++ */
++#ifndef _ARM_TOPOLOGY_V3_COMPAT_H_
++#define _ARM_TOPOLOGY_V3_COMPAT_H_
++typedef struct {
++    unsigned int cpu_id;
++    uint32_t phys_id;
++    unsigned int cluster_id, die_id, soc_die_id;
++    cluster_type_t cluster_type;
++    uint32_t l2_access_penalty, l2_cache_size, l2_cache_id;
++    uint32_t l3_cache_size, l3_cache_id;
++    vm_offset_t cpu_IMPL_regs;
++    uint64_t cpu_IMPL_pa, cpu_IMPL_len;
++    vm_offset_t cpu_UTTDBG_regs;
++    uint64_t cpu_UTTDBG_pa, cpu_UTTDBG_len;
++    vm_offset_t coresight_regs;
++    uint64_t coresight_pa, coresight_len;
++    unsigned int die_cluster_id, cluster_core_id;
++    pset_id_t cpu_pset_id;
++} unixnu_topology_cpu_v3_t;
++typedef struct {
++    unsigned int cluster_id;
++    cluster_type_t cluster_type;
++    unsigned int num_cpus, first_cpu_id;
++    uint64_t cpu_mask;
++    unsigned int die_id, soc_die_id, die_cluster_id;
++    vm_offset_t acc_IMPL_regs;
++    uint64_t acc_IMPL_pa, acc_IMPL_len;
++    vm_offset_t cpm_IMPL_regs;
++    uint64_t cpm_IMPL_pa, cpm_IMPL_len;
++} unixnu_topology_cluster_v3_t;
++typedef struct {
++    unsigned int version, num_cpus, max_cpu_id, num_clusters;
++    unsigned int max_cluster_id, max_die_id, max_soc_die_id;
++    unixnu_topology_cpu_v3_t *cpus;
++    unixnu_topology_cluster_v3_t *clusters;
++    unixnu_topology_cpu_v3_t *boot_cpu;
++    unixnu_topology_cluster_v3_t *boot_cluster;
++    unsigned int chip_revision, cluster_types;
++    unsigned int cluster_type_num_cpus[5];
++    unsigned int cluster_type_num_clusters[5];
++    unsigned int cluster_power_down;
++} unixnu_topology_info_v3_t;
++_Static_assert(sizeof(unixnu_topology_cpu_v3_t) == 136, "v3 CPU stride");
++_Static_assert(sizeof(unixnu_topology_cluster_v3_t) == 88, "v3 cluster stride");
++_Static_assert(__builtin_offsetof(unixnu_topology_cpu_v3_t, soc_die_id) == 16, "soc die");
++_Static_assert(__builtin_offsetof(unixnu_topology_cpu_v3_t, cluster_type) == 20, "CPU type");
++_Static_assert(__builtin_offsetof(unixnu_topology_cpu_v3_t, cpu_IMPL_regs) == 48, "CPU MMIO");
++_Static_assert(__builtin_offsetof(unixnu_topology_cpu_v3_t, cpu_pset_id) == 128, "CPU pset");
++_Static_assert(__builtin_offsetof(unixnu_topology_cluster_v3_t, soc_die_id) == 28, "cluster soc die");
++_Static_assert(__builtin_offsetof(unixnu_topology_info_v3_t, cpus) == 32, "v3 cpus");
++_Static_assert(__builtin_offsetof(unixnu_topology_info_v3_t, chip_revision) == 64, "v3 chip revision");
++_Static_assert(__builtin_offsetof(unixnu_topology_info_v3_t, cluster_type_num_cpus) == 72, "v3 CPU counts");
++_Static_assert(__builtin_offsetof(unixnu_topology_info_v3_t, cluster_type_num_clusters) == 92, "v3 cluster counts");
++_Static_assert(__builtin_offsetof(unixnu_topology_info_v3_t, cluster_power_down) == 112, "v3 power flag");
++_Static_assert(MAX_CPU_TYPES == 4, "review required for a different native enum");
++
++/* The caller supplies storage and serializes publication. Copies no stale
++ * native pointers into the new ABI; all four pointers reference view storage.
++ */
++static void
++unixnu_topology_copy_v3(const ml_topology_info_t *source,
++    const unsigned int *soc_die_ids, unixnu_topology_info_v3_t *view,
++    unixnu_topology_cpu_v3_t *cpus, unixnu_topology_cluster_v3_t *clusters)
++{
++    assert(source->version == 2);
++    assert(source->num_cpus <= MAX_CPUS);
++    assert(source->num_clusters <= MAX_CPU_CLUSTERS);
++    view->version = 0;
++    view->num_cpus = source->num_cpus;
++    view->max_cpu_id = source->max_cpu_id;
++    view->num_clusters = source->num_clusters;
++    view->max_cluster_id = source->max_cluster_id;
++    view->max_die_id = source->max_die_id;
++    view->max_soc_die_id = 0;
++    view->cpus = cpus;
++    view->clusters = clusters;
++    view->chip_revision = source->chip_revision;
++    view->cluster_types = source->cluster_types;
++    view->cluster_power_down = source->cluster_power_down;
++    for (unsigned int i = 0; i < 5; ++i) {
++        view->cluster_type_num_cpus[i] = i < MAX_CPU_TYPES ? source->cluster_type_num_cpus[i] : 0;
++        view->cluster_type_num_clusters[i] = i < MAX_CPU_TYPES ? source->cluster_type_num_clusters[i] : 0;
++    }
++    for (unsigned int i = 0; i < source->num_cpus; ++i) {
++        const ml_topology_cpu_t *s = &source->cpus[i];
++        unixnu_topology_cpu_v3_t *d = &cpus[i];
++#define COPY_CPU(f) d->f = s->f
++        COPY_CPU(cpu_id); COPY_CPU(phys_id); COPY_CPU(cluster_id);
++        COPY_CPU(die_id); COPY_CPU(cluster_type); COPY_CPU(l2_access_penalty);
++        COPY_CPU(l2_cache_size); COPY_CPU(l2_cache_id);
++        COPY_CPU(l3_cache_size); COPY_CPU(l3_cache_id);
++        COPY_CPU(cpu_IMPL_regs); COPY_CPU(cpu_IMPL_pa); COPY_CPU(cpu_IMPL_len);
++        COPY_CPU(cpu_UTTDBG_regs); COPY_CPU(cpu_UTTDBG_pa); COPY_CPU(cpu_UTTDBG_len);
++        COPY_CPU(coresight_regs); COPY_CPU(coresight_pa); COPY_CPU(coresight_len);
++        COPY_CPU(die_cluster_id); COPY_CPU(cluster_core_id); COPY_CPU(cpu_pset_id);
++#undef COPY_CPU
++        d->soc_die_id = soc_die_ids[i];
++        if (d->soc_die_id > view->max_soc_die_id) view->max_soc_die_id = d->soc_die_id;
++    }
++    for (unsigned int i = 0; i < source->num_clusters; ++i) {
++        const ml_topology_cluster_t *s = &source->clusters[i];
++        unixnu_topology_cluster_v3_t *d = &clusters[i];
++#define COPY_CLUSTER(f) d->f = s->f
++        COPY_CLUSTER(cluster_id); COPY_CLUSTER(cluster_type);
++        COPY_CLUSTER(num_cpus); COPY_CLUSTER(first_cpu_id); COPY_CLUSTER(cpu_mask);
++        COPY_CLUSTER(die_id); COPY_CLUSTER(die_cluster_id);
++        COPY_CLUSTER(acc_IMPL_regs); COPY_CLUSTER(acc_IMPL_pa); COPY_CLUSTER(acc_IMPL_len);
++        COPY_CLUSTER(cpm_IMPL_regs); COPY_CLUSTER(cpm_IMPL_pa); COPY_CLUSTER(cpm_IMPL_len);
++#undef COPY_CLUSTER
++        assert(s->first_cpu_id < source->num_cpus);
++        d->soc_die_id = soc_die_ids[s->first_cpu_id];
++        for (unsigned int j = 0; j < source->num_cpus; ++j) {
++            assert(source->cpus[j].cluster_id != s->cluster_id || soc_die_ids[j] == d->soc_die_id);
++        }
++    }
++    assert(source->boot_cpu >= source->cpus && source->boot_cpu < source->cpus + source->num_cpus);
++    assert(source->boot_cluster >= source->clusters && source->boot_cluster < source->clusters + source->num_clusters);
++    view->boot_cpu = cpus + (source->boot_cpu - source->cpus);
++    view->boot_cluster = clusters + (source->boot_cluster - source->clusters);
++    view->version = 3;
++}
++#endif

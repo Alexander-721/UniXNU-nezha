@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- Xiaomi 17 Ultra (nezha, SM8850, iOS 27.0.1 / 24A446) YouNiXNU local manifest -->
+  <remote name="ht94911" fetch="https://github.com/ht94911" />
+
+  <project
+      path="device/xiaomi/nezha"
+      name="UniXNU-nezha"
+      remote="ht94911"
+      revision="main">
+    <linkfile src="soc" dest="hardware/qcom/sm8850" />
+    <linkfile src="profiles/os" dest="profiles/os" />
+  </project>
+</manifest>

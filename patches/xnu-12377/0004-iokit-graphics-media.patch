@@ -1,0 +1,873 @@
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+index 0d9c70a..e2e80a0 100644
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -3648,6 +3648,86 @@ is_io_registry_entry_get_registry_entry_id(
+ }
+ 
+ 
++extern "C" {
++bool nezha_should_spoof_hw_identity(struct proc *p);
++bool nezha_app_get_iokit_override(struct proc *p, const char *prop_name,
++    bool is_platform_expert, bool is_product_node,
++    char *out_buf, size_t out_buf_size, size_t *out_len);
++}
++
++static bool
++nezha_classify_dt_identity_entry(IORegistryEntry * regEntry, bool * is_pe_out, bool * is_prod_out)
++{
++	*is_pe_out = false;
++	*is_prod_out = false;
++	if (!regEntry) {
++		return false;
++	}
++	if (regEntry->metaCast("IOPlatformExpertDevice") != NULL) {
++		*is_pe_out = true;
++		return true;
++	}
++	const char * en = regEntry->getName();
++	if (en && strcmp(en, "product") == 0) {
++		IORegistryEntry * parent = regEntry->copyParentEntry(gIODTPlane);
++		if (parent) {
++			bool parent_is_pe = (parent->metaCast("IOPlatformExpertDevice") != NULL);
++			parent->release();
++			if (parent_is_pe) {
++				*is_prod_out = true;
++				return true;
++			}
++		}
++	}
++	return false;
++}
++
++static OSObject *
++nezha_copy_spoofed_iokit_property(IORegistryEntry * regEntry, const char * name)
++{
++	if (!regEntry || !name) {
++		return NULL;
++	}
++	/* Fast single-char reject for 99.9%+ of unrelated IOKit properties. */
++	char c0 = name[0];
++	if (c0 != 'm' && c0 != 'c' && c0 != 't' && c0 != 'u') {
++		return NULL;
++	}
++	bool is_pe = false;
++	bool is_prod = false;
++	if (!nezha_classify_dt_identity_entry(regEntry, &is_pe, &is_prod)) {
++		return NULL;
++	}
++	proc_t p = (proc_t)get_bsdtask_info(current_task());
++	char buf[160];
++	size_t out_len = 0;
++	if (!nezha_app_get_iokit_override(p, name, is_pe, is_prod, buf, sizeof(buf), &out_len)) {
++		return NULL;
++	}
++	return OSData::withBytes(buf, (unsigned int)out_len);
++}
++
++static void
++nezha_apply_spoofed_iokit_dict(IORegistryEntry * regEntry, OSDictionary * dict)
++{
++	bool is_pe = false;
++	bool is_prod = false;
++	if (!dict || !nezha_classify_dt_identity_entry(regEntry, &is_pe, &is_prod)) {
++		return;
++	}
++	static const char * const pe_keys[] = { "model", "compatible", "target-type" };
++	static const char * const prod_keys[] = { "unique-model" };
++	const char * const * keys = is_pe ? pe_keys : prod_keys;
++	size_t count = is_pe ? (sizeof(pe_keys) / sizeof(pe_keys[0])) : (sizeof(prod_keys) / sizeof(prod_keys[0]));
++	for (size_t i = 0; i < count; i++) {
++		OSObject * spoof = nezha_copy_spoofed_iokit_property(regEntry, keys[i]);
++		if (spoof) {
++			dict->setObject(keys[i], spoof);
++			spoof->release();
++		}
++	}
++}
++
+ static OSObject *
+ IOCopyPropertyCompatible(IORegistryEntry * regEntry, const char * name)
+ {
+@@ -3655,6 +3735,11 @@ IOCopyPropertyCompatible(IORegistryEntry * regEntry, const char * name)
+ 	OSObject     * compatProperties;
+ 	OSDictionary * props;
+ 
++	obj = nezha_copy_spoofed_iokit_property(regEntry, name);
++	if (obj) {
++		return obj;
++	}
++
+ 	obj = regEntry->copyProperty(name);
+ 	if (obj) {
+ 		return obj;
+@@ -3820,8 +3905,11 @@ is_io_registry_entry_get_property_recursively(
+ 	}
+ #endif
+ 
+-	obj = entry->copyProperty( property_name,
+-	    IORegistryEntry::getPlane( plane ), options );
++	obj = nezha_copy_spoofed_iokit_property( entry, property_name );
++	if (!obj) {
++		obj = entry->copyProperty( property_name,
++		    IORegistryEntry::getPlane( plane ), options );
++	}
+ 	if (!obj) {
+ 		return kIOReturnNotFound;
+ 	}
+@@ -3930,22 +4018,38 @@ is_io_registry_entry_get_properties_bin_buf(
+ 		compatProperties = entry->copyProperty(gIOCompatibilityPropertiesKey);
+ 	}
+ 
+-	if (compatProperties) {
++	bool nezha_spoof_dict = false;
++	{
++		bool is_pe = false, is_prod = false;
++		if (nezha_classify_dt_identity_entry(entry, &is_pe, &is_prod)) {
++			proc_t p = (proc_t)get_bsdtask_info(current_task());
++			nezha_spoof_dict = nezha_should_spoof_hw_identity(p);
++		}
++	}
++
++	if (compatProperties || nezha_spoof_dict) {
+ 		OSDictionary * dict;
+ 
+ 		dict = entry->dictionaryWithProperties();
+ 		if (!dict) {
+ 			err = kIOReturnNoMemory;
+ 		} else {
+-			dict->removeObject(gIOUserServicePropertiesKey);
+-			dict->removeObject(gIOCompatibilityPropertiesKey);
+-			dict->merge(OSDynamicCast(OSDictionary, compatProperties));
++			if (compatProperties) {
++				dict->removeObject(gIOUserServicePropertiesKey);
++				dict->removeObject(gIOCompatibilityPropertiesKey);
++				dict->merge(OSDynamicCast(OSDictionary, compatProperties));
++			}
++			if (nezha_spoof_dict) {
++				nezha_apply_spoofed_iokit_dict(entry, dict);
++			}
+ 			if (!dict->serialize(s)) {
+ 				err = kIOReturnUnsupported;
+ 			}
+ 			dict->release();
+ 		}
+-		compatProperties->release();
++		if (compatProperties) {
++			compatProperties->release();
++		}
+ 	} else if (!entry->serializeProperties(s)) {
+ 		err = kIOReturnUnsupported;
+ 	}
+@@ -4391,6 +4495,10 @@ native_sandbox_grant(IOService * service)
+ 	if (!list) {
+ 		return false;
+ 	}
++	/* "*": every process that opens the service (the GPU: every Metal client runs the driver's plugin, no name list). */
++	if (list->isEqualTo("*")) {
++		return true;
++	}
+ 	proc_selfname(name, sizeof(name));
+ 	for (const char * at = list->getCStringNoCopy(); *at;) {
+ 		size_t length = 0;
+@@ -4407,6 +4515,17 @@ native_sandbox_grant(IOService * service)
+ 	return false;
+ }
+ 
++/* The kobject filter grant (osfmk/device/iokit_rpc.c native_kobj_map_grant): native GPU and VTPV user clients only. */
++extern "C" boolean_t native_adreno_connect_granted(io_object_t obj);
++extern "C" boolean_t
++native_adreno_connect_granted(io_object_t obj)
++{
++	IOUserClient * client = OSDynamicCast(IOUserClient, (OSObject *) obj);
++	const char * cls = client ? client->getMetaClass()->getClassName() : nullptr;
++	return cls && (0 == strcmp(cls, "AGXDeviceUserClient") ||
++	    0 == strcmp(cls, "AppleVideoToolboxParavirtualizationUserClient"));
++}
++
+ kern_return_t
+ is_io_service_open_extended(
+ 	io_object_t _service,
+@@ -4829,6 +4948,10 @@ is_io_connect_map_shared_memory
+ 
+ 	return err;
+ }
++/* Optional GPU observer: no mapping, permissions, locks or results are changed. */
++extern "C" uint64_t native_adreno_cpu_map_clock(void *, uint32_t) __attribute__((weak_import));
++extern "C" void native_adreno_cpu_map_done(void *, uint32_t, uint32_t, uint64_t, uint64_t, uint32_t) __attribute__((weak_import));
++
+ /* Routine io_connect_map_memory_into_task */
+ kern_return_t
+ is_io_connect_map_memory_into_task
+@@ -4852,7 +4975,11 @@ is_io_connect_map_memory_into_task
+ 
+ 	IOStatisticsClientCall();
+ 
++	const uint64_t gpuMapEntered = native_adreno_cpu_map_clock
++	    ? native_adreno_cpu_map_clock(client, memory_type) : 0;
+ 	client->ipcEnter(client->defaultLocking ? kIPCLockWrite : kIPCLockNone);
++	const uint64_t gpuMapLocked = gpuMapEntered
++	    ? native_adreno_cpu_map_clock(client, memory_type) : 0;
+ 	map = client->mapClientMemory64( memory_type, into_task, flags, *address );
+ 
+ 	if (map) {
+@@ -4886,6 +5013,10 @@ is_io_connect_map_memory_into_task
+ 		err = kIOReturnBadArgument;
+ 	}
+ 
++	if (gpuMapEntered && native_adreno_cpu_map_done) {
++		native_adreno_cpu_map_done(client, memory_type, flags,
++		    gpuMapEntered, gpuMapLocked, err == kIOReturnSuccess);
++	}
+ 	client->ipcExit(client->defaultLocking ? kIPCLockWrite : kIPCLockNone);
+ 
+ 	return err;
+@@ -6616,18 +6747,28 @@ is_io_device_tree_entry_exists_with_name(
+ }
+ } /* extern "C" */
+ 
++/* The native GPU may opt only allocation/free/fence waits out of the reader
++ * gate. Mapping/unmapping/close and every other client retain their defaults.
++ * ipcEnter/Exit still account __ipc, including the finalization protocol. */
++extern "C" uint32_t native_adreno_external_unlocked_method(void *, uint32_t, void *) __attribute__((weak_import));
++
+ IOReturn
+ IOUserClient::callExternalMethod(uint32_t selector, IOExternalMethodArguments * args)
+ {
+ 	IOReturn ret;
++	int locking = defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone;
++	if (locking == kIPCLockRead && native_adreno_external_unlocked_method &&
++	    native_adreno_external_unlocked_method(this, selector, args)) {
++		locking = kIPCLockNone;
++	}
+ 
+-	ipcEnter(defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone);
++	ipcEnter(locking);
+ 	if (uc2022) {
+ 		ret = ((IOUserClient2022 *) this)->externalMethod(selector, (IOExternalMethodArgumentsOpaque *) args);
+ 	} else {
+ 		ret = externalMethod(selector, args);
+ 	}
+-	ipcExit(defaultLocking ? (defaultLockingSingleThreadExternalMethod ? kIPCLockWrite : kIPCLockRead) : kIPCLockNone);
++	ipcExit(locking);
+ 
+ 	return ret;
+ }
+@@ -6925,7 +7066,8 @@ native_mobile_graphics_client_probe(void)
+ 		native_mobile_graphics_client_meta = (uintptr_t)client->getMetaClass();
+ 		native_mobile_graphics_client_size = client->getMetaClass()->getClassSize();
+ 		native_mobile_graphics_client_init = client->init();
+-		if (native_mobile_graphics_client_init) {
++		/* An IOUserClient2022 (iPadOS 27) takes only the opaque-argument externalMethod: skip the old-form selector check. */
++		if (native_mobile_graphics_client_init && !OSDynamicCast(IOUserClient2022, client)) {
+ 			IOExternalMethodArguments arguments = {};
+ 			const uint32_t selectors[] = {90, 0x80000000U, ~0U};
+ 			for (unsigned i = 0; i < 3; i++) {
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index 2f374b7..57d2d00 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -69,6 +69,14 @@ const char * gIOKernelConfigTables =
+     "     'IOProbeScore'    = 1000:32;"
+     "   }"
+ #endif
++#if defined(XNU_SOURCE_CORECRYPTO14) && XNU_SOURCE_CORECRYPTO14
++    "   ,{"
++    "     'IOClass'         = NativeAESBootstrap;"
++    "     'IOProviderClass' = IOResources;"
++    "     'IOResourceMatch' = IOBSD;"
++    "     'IOProbeScore'    = 1000:32;"
++    "   }"
++#endif
+ #if defined(XNU_NATIVE_VIRTIO_BLOCK) && XNU_NATIVE_VIRTIO_BLOCK
+     "   ,{"
+     "     'IOClass'         = NativeVirtioBlock;"
+diff --git a/libkern/c++/OSArray.cpp b/libkern/c++/OSArray.cpp
+index 08db030..a7c759b 100644
+--- a/libkern/c++/OSArray.cpp
++++ b/libkern/c++/OSArray.cpp
+@@ -127,8 +127,12 @@ OSArray::withCapacity(unsigned int capacity)
+ 	OSSharedPtr<OSArray> me = OSMakeShared<OSArray>();
+ 
+ 	if (me && !me->initWithCapacity(capacity)) {
++		printf("sheng-os: OSArray::withCapacity(%u) failed from %p\n", capacity, __builtin_ptrauth_strip(__builtin_return_address(0), 0));
+ 		return nullptr;
+ 	}
++	if (!me) {
++		printf("sheng-os: OSArray alloc failed from %p\n", __builtin_ptrauth_strip(__builtin_return_address(0), 0));
++	}
+ 
+ 	return me;
+ }
+@@ -262,6 +266,7 @@ OSArray::setObject(unsigned int index, const OSMetaClassBase *anObject)
+ 	unsigned int newCount = count + 1;
+ 
+ 	if ((index > count) || !anObject) {
++		printf("sheng-os: OSArray::setObject(%u/%u, %p) rejected from %p\n", index, count, anObject, __builtin_ptrauth_strip(__builtin_return_address(0), 0));
+ 		return false;
+ 	}
+ 
+diff --git a/libkern/c++/OSData.cpp b/libkern/c++/OSData.cpp
+index 0cad743..7c9f112 100644
+--- a/libkern/c++/OSData.cpp
++++ b/libkern/c++/OSData.cpp
+@@ -178,6 +178,7 @@ OSData::withBytes(const void *bytes, unsigned int inLength)
+ 	OSSharedPtr<OSData> me = OSMakeShared<OSData>();
+ 
+ 	if (me && !me->initWithBytes(bytes, inLength)) {
++		printf("sheng-os: OSData::withBytes(%p, %u) failed from %p\n", bytes, inLength, __builtin_ptrauth_strip(__builtin_return_address(0), 0));
+ 		return nullptr;
+ 	}
+ 	return me;
+diff --git a/libkern/c++/OSDictionary.cpp b/libkern/c++/OSDictionary.cpp
+index 67e94c1..ca3d1a8 100644
+--- a/libkern/c++/OSDictionary.cpp
++++ b/libkern/c++/OSDictionary.cpp
+@@ -225,6 +225,7 @@ OSDictionary::withCapacity(unsigned int capacity)
+ 	OSSharedPtr<OSDictionary> me = OSMakeShared<OSDictionary>();
+ 
+ 	if (me && !me->initWithCapacity(capacity)) {
++		printf("sheng-os: OSDictionary::withCapacity(%u) failed from %p\n", capacity, __builtin_ptrauth_strip(__builtin_return_address(0), 0));
+ 		return nullptr;
+ 	}
+ 
+diff --git a/libkern/c++/OSNumber.cpp b/libkern/c++/OSNumber.cpp
+index dc2ed78..2c19d17 100644
+--- a/libkern/c++/OSNumber.cpp
++++ b/libkern/c++/OSNumber.cpp
+@@ -88,6 +88,7 @@ OSNumber::withNumber(unsigned long long value,
+ 	OSSharedPtr<OSNumber> me = OSMakeShared<OSNumber>();
+ 
+ 	if (me && !me->init(value, newNumberOfBits)) {
++		printf("sheng-os: OSNumber::withNumber(0x%llx, %u) failed from %p\n", value, newNumberOfBits, __builtin_ptrauth_strip(__builtin_return_address(0), 0));
+ 		return nullptr;
+ 	}
+ 
+diff --git a/libkern/c++/OSString.cpp b/libkern/c++/OSString.cpp
+index 6418d83..b696593 100644
+--- a/libkern/c++/OSString.cpp
++++ b/libkern/c++/OSString.cpp
+@@ -209,8 +209,12 @@ OSString::withCString(const char *cString, size_t length)
+ 	OSSharedPtr<OSString> me = OSMakeShared<OSString>();
+ 
+ 	if (me && !me->initWithStringOfLength(cString, length)) {
++		printf("sheng-os: OSString::withCString(%p, %zu) failed from %p\n", cString, length, __builtin_ptrauth_strip(__builtin_return_address(0), 0));
+ 		return nullptr;
+ 	}
++	if (!me) {
++		printf("sheng-os: OSString alloc failed from %p\n", __builtin_ptrauth_strip(__builtin_return_address(0), 0));
++	}
+ 
+ 	return me;
+ }
+diff --git a/libkern/c++/OSSymbol.cpp b/libkern/c++/OSSymbol.cpp
+index 9d4e084..e63b148 100644
+--- a/libkern/c++/OSSymbol.cpp
++++ b/libkern/c++/OSSymbol.cpp
+@@ -430,7 +430,11 @@ OSSymbol::withString(const OSString *aString)
+ 	} else if (((const OSSymbol *) aString)->flags & kOSStringNoCopy) {
+ 		return OSSymbol::withCStringNoCopy(aString->getCStringNoCopy());
+ 	} else {
+-		return OSSymbol::withCString(aString->getCStringNoCopy());
++		OSSharedPtr<const OSSymbol> sym = OSSymbol::withCString(aString->getCStringNoCopy());
++		if (!sym) {
++			printf("sheng-os: OSSymbol::withString(%s) failed from %p\n", aString->getCStringNoCopy(), __builtin_ptrauth_strip(__builtin_return_address(0), 0));
++		}
++		return sym;
+ 	}
+ }
+ 
+@@ -445,6 +449,7 @@ OSSymbol::withCString(const char *cString)
+ 	bool permanent = false;
+ 
+ 	if (key.smrk_len >= kMaxStringLength) {
++		printf("sheng-os: OSSymbol::withCString length %zu\n", key.smrk_len);
+ 		return nullptr;
+ 	}
+ 
+diff --git a/osfmk/device/iokit_rpc.c b/osfmk/device/iokit_rpc.c
+index fd3e49e..f1794cc 100644
+--- a/osfmk/device/iokit_rpc.c
++++ b/osfmk/device/iokit_rpc.c
+@@ -125,6 +125,26 @@ iokit_lookup_connect_port(ipc_port_t port)
+ 	return iokit_lookup_io_object(port, IKOT_IOKIT_CONNECT);
+ }
+ 
++/* io_connect_map_memory_into_task (2863) and io_connect_unmap_memory_from_task (2864) on the native GPU driver's user client:
++ * allowed past the sandbox's kobject filter (ipc_kobject_server_internal). Any other routine or object: false. */
++extern boolean_t native_adreno_connect_granted(io_object_t obj);
++boolean_t native_kobj_map_grant(ipc_port_t port, mach_msg_id_t msgh_id);
++boolean_t
++native_kobj_map_grant(ipc_port_t port, mach_msg_id_t msgh_id)
++{
++	if ((msgh_id != 2863 && msgh_id != 2864 && msgh_id != 2819 && msgh_id != 2853) ||
++	    !IP_VALID(port) || ip_type(port) != IKOT_IOKIT_CONNECT) {
++		return FALSE;
++	}
++	io_object_t obj = iokit_lookup_connect_port(port);
++	if (!obj) {
++		return FALSE;
++	}
++	boolean_t granted = native_adreno_connect_granted(obj);
++	iokit_remove_connect_reference(obj);
++	return granted;
++}
++
+ MIGEXTERN io_object_t
+ iokit_lookup_ident_port(ipc_port_t port)
+ {
+diff --git a/osfmk/kern/exception.c b/osfmk/kern/exception.c
+index 29d7dbe..8d971b5 100644
+--- a/osfmk/kern/exception.c
++++ b/osfmk/kern/exception.c
+@@ -94,6 +94,11 @@
+ #include <string.h>
+ 
+ #include <pexpert/pexpert.h>
++#if __arm64__
++#include <arm/thread.h>
++#include <kern/simple_lock.h>
++#include <machine/machine_routines.h>
++#endif
+ 
+ #include <os/log.h>
+ #include <os/system_event_log.h>
+@@ -101,6 +106,10 @@
+ #include <libkern/coreanalytics/coreanalytics.h>
+ 
+ #include <sys/code_signing.h> /* for developer mode state */
++/* The last four user exceptions of the processes sheng-exc-name lists, for the board's boot log (the message buffer wraps). */
++struct sheng_exc_record {char name[20]; uint32_t pid, type, esr, frames; uint64_t pc, lr, far, ret[12];};
++struct sheng_exc_record sheng_exc_ring[4];
++volatile uint32_t sheng_exc_count;
+ 
+ bool panic_on_exception_triage = false;
+ 
+@@ -815,6 +824,260 @@ out:
+ }
+ 
+ #if __has_feature(ptrauth_calls)
++/* Copy saved scalar states under try-locks, then read sampled user frames
++ * outside those locks. The current locationd fault already owns this task. */
++#if __arm64__
++struct sheng_gnss_object_peer {
++	uint64_t tid, pc, lr, sp, fp, x19, x20;
++	uint64_t tsd, wait_event, waitq, continuation, parameter;
++	uint64_t x21, x22, x23, x24, x25, x26, x27, x28;
++	uint64_t bsd[32];
++	int wait_result;
++	unsigned state, block_hint;
++};
++
++static bool
++sheng_gnss_user_range(uint64_t address, unsigned size)
++{
++	return address >= 4096 && address < (UINT64_C(1) << 47) &&
++	       size <= (UINT64_C(1) << 47) - address;
++}
++
++static void
++sheng_gnss_object_words(const char *label, uint64_t address)
++{
++	uint64_t words[16] = {};
++	int error = sheng_gnss_user_range(address, sizeof(words)) ?
++	    copyin((user_addr_t)address, words, sizeof(words)) : -1;
++	printf("NEZHA GNSS OBJECT: %s address=0x%llx bytes=%lu error=%d\n",
++	    label, address, sizeof(words), error);
++	if (error) {
++		return;
++	}
++	for (unsigned i = 0; i < 16; i += 4) {
++		printf("NEZHA GNSS OBJECT: %s+0x%x %llx %llx %llx %llx\n",
++		    label, i * 8, words[i], words[i + 1], words[i + 2], words[i + 3]);
++	}
++}
++
++#ifdef MACH_BSD
++extern void sheng_gnss_waiter_snapshot(thread_t, unsigned, thread_continue_t,
++    void *, uint64_t [32]);
++#endif
++
++static void
++sheng_gnss_object_context(task_t task, arm_saved_state_t *fault)
++{
++	static struct sheng_gnss_object_peer peers[64];
++	static unsigned busy;
++	const uint64_t object = get_saved_state_reg(fault, 25);
++	const uint64_t lane = get_saved_state_reg(fault, 20);
++	unsigned count = 0, visited = 0, skipped = 0;
++	if (!ml_get_interrupts_enabled() ||
++	    __atomic_exchange_n(&busy, 1u, __ATOMIC_ACQUIRE)) {
++		printf("NEZHA GNSS OBJECT: peer snapshot unavailable\n");
++		return;
++	}
++	sheng_gnss_object_words("item", object);
++	sheng_gnss_object_words("lane", lane);
++	sheng_gnss_object_words("next", get_saved_state_reg(fault, 26));
++	sheng_gnss_object_words("tail", get_saved_state_reg(fault, 1));
++	if (!task_lock_try(task)) {
++		printf("NEZHA GNSS OBJECT: task snapshot busy\n");
++		__atomic_store_n(&busy, 0u, __ATOMIC_RELEASE);
++		return;
++	}
++	thread_t peer;
++	queue_iterate(&task->threads, peer, thread_t, task_threads) {
++		if (visited++ >= 64) {
++			break;
++		}
++		boolean_t irq = ml_set_interrupts_enabled(FALSE);
++		if (!simple_lock_try(&peer->sched_lock, &thread_lck_grp)) {
++			++skipped;
++			ml_set_interrupts_enabled(irq);
++			continue;
++		}
++		arm_saved_state_t *state = peer->machine.upcb;
++		if ((peer->state & (TH_WAIT | TH_RUN | TH_TERMINATE | TH_TERMINATE2)) == TH_WAIT &&
++		    state != NULL && is_saved_state64(state)) {
++			uint64_t sp = get_saved_state_sp(state);
++			bool near = sheng_gnss_user_range(sp, 16) &&
++			    ((object >= sp && object - sp <= 65536) ||
++			     (sp > object && sp - object <= 4096));
++			if (near) {
++				struct sheng_gnss_object_peer *sample = &peers[count++];
++				*sample = (struct sheng_gnss_object_peer){
++					.tid = peer->thread_id, .state = peer->state,
++					.pc = get_saved_state_pc(state), .lr = get_saved_state_lr(state),
++					.sp = sp, .fp = get_saved_state_fp(state),
++					.x19 = get_saved_state_reg(state, 19),
++					.x20 = get_saved_state_reg(state, 20),
++					.x21 = get_saved_state_reg(state, 21),
++					.x22 = get_saved_state_reg(state, 22),
++					.x23 = get_saved_state_reg(state, 23),
++					.x24 = get_saved_state_reg(state, 24),
++					.x25 = get_saved_state_reg(state, 25),
++					.x26 = get_saved_state_reg(state, 26),
++					.x27 = get_saved_state_reg(state, 27),
++					.x28 = get_saved_state_reg(state, 28),
++					.tsd = peer->machine.cthread_self,
++					.wait_event = peer->wait_event,
++					.waitq = (uint64_t)peer->waitq.wq_q,
++					.wait_result = peer->wait_result,
++					.block_hint = peer->block_hint,
++					.continuation = (uint64_t)peer->continuation,
++					.parameter = (uint64_t)peer->parameter,
++				};
++#ifdef MACH_BSD
++				sheng_gnss_waiter_snapshot(peer, sample->block_hint,
++				    peer->continuation, peer->parameter, sample->bsd);
++#endif
++			}
++		}
++		thread_unlock(peer);
++		ml_set_interrupts_enabled(irq);
++	}
++	unsigned slide = task->task_shared_region_slide;
++	uint64_t images = task->all_image_info_addr;
++	task_unlock(task);
++	sheng_gnss_object_words("dyld-images", images);
++	printf("NEZHA GNSS OBJECT: peers=%u visited=%u skipped=%u cache_slide=0x%x sampled=1\n",
++	    count, visited > 64 ? 64 : visited, skipped, slide);
++	for (unsigned i = 0; i < count; ++i) {
++		const struct sheng_gnss_object_peer *sample = &peers[i];
++		uint64_t fp = sample->fp;
++		printf("NEZHA GNSS PEER: tid=%llx state=0x%x pc=%llx lr=%llx sp=%llx fp=%llx x19=%llx x20=%llx\n",
++		    sample->tid, sample->state, sample->pc, sample->lr, sample->sp,
++		    fp, sample->x19, sample->x20);
++		printf("NEZHA GNSS WAIT: tid=%llx event=%llx waitq=%llx result=%d hint=%u continuation=%llx parameter=%llx tsd=%llx sampled=1\n",
++		    sample->tid, sample->wait_event, sample->waitq, sample->wait_result,
++		    sample->block_hint, sample->continuation, sample->parameter, sample->tsd);
++		printf("NEZHA GNSS PEER REGS: tid=%llx x21=%llx x22=%llx x23=%llx x24=%llx x25=%llx x26=%llx x27=%llx x28=%llx\n",
++		    sample->tid, sample->x21, sample->x22, sample->x23, sample->x24,
++		    sample->x25, sample->x26, sample->x27, sample->x28);
++		for (unsigned word = 0; word < 32; word += 4) {
++			printf("NEZHA GNSS BSD: tid=%llx word=%u %llx %llx %llx %llx\n",
++			    sample->tid, word, sample->bsd[word], sample->bsd[word + 1],
++			    sample->bsd[word + 2], sample->bsd[word + 3]);
++		}
++		if (sheng_gnss_user_range(sample->tsd, 0x400)) {
++			uint64_t dsc = 0, after = 0;
++			int error = copyin((user_addr_t)(sample->tsd + 0x3c8), &dsc, sizeof(dsc));
++			sheng_gnss_object_words("dispatch-tsd", sample->tsd + 0x3c0);
++			/* Original libdispatch stores its current sync context in this TSD slot.
++			 * Reads are samples after unlocking; do not treat pointer stability as
++			 * proof that another thread has not changed the context contents. */
++			if (!error && !(dsc & 15) && sheng_gnss_user_range(dsc, 128) &&
++			    dsc >= sample->sp && dsc - sample->sp <= 65536) {
++				sheng_gnss_object_words("current-dsc", dsc);
++			}
++			int repeat = copyin((user_addr_t)(sample->tsd + 0x3c8), &after, sizeof(after));
++			printf("NEZHA GNSS DSC: tid=%llx pointer=%llx after=%llx error=%d repeat=%d sampled=1\n",
++			    sample->tid, dsc, after, error, repeat);
++		}
++		for (unsigned frame = 0; frame < 18 && fp; ++frame) {
++			if (frame < 4 && fp >= 0x70 && !(fp & 15)) {
++				sheng_gnss_object_words("frame-state", fp - 0x70);
++			}
++			uint64_t pair[2] = {};
++			if (!sheng_gnss_user_range(fp, sizeof(pair)) || (fp & 15) ||
++			    copyin((user_addr_t)fp, pair, sizeof(pair))) {
++				printf("NEZHA GNSS PEER: tid=%llx frame=%u unavailable fp=%llx\n",
++				    sample->tid, frame, fp);
++				break;
++			}
++			printf("NEZHA GNSS PEER: tid=%llx frame=%u fp=%llx next=%llx ret=%llx\n",
++			    sample->tid, frame, fp, pair[0], pair[1] & UINT64_C(0x00007fffffffffff));
++			if (pair[0] <= fp || pair[0] - fp > 1048576) {
++				break;
++			}
++			fp = pair[0];
++		}
++	}
++	__atomic_store_n(&busy, 0u, __ATOMIC_RELEASE);
++}
++#endif /* __arm64__ */
++
++/* GNSS002 locationd PAC faults are fatal before the existing exception
++ * recorder runs. Reuse its saved-state/frame capture before fatal handling;
++ * only locationd, at most three captures, with the original exit retained. */
++static void
++sheng_gnss_pac_capture(exception_type_t exception, mach_exception_data_t code)
++{
++#ifdef MACH_BSD
++	thread_t thread = current_thread();
++	task_t task = current_task();
++	mach_msg_type_number_t codeCnt = 2;
++	static unsigned captures;
++	if (get_bsdtask_info(task) &&
++	    !strcmp(proc_best_name(get_bsdtask_info(task)), "locationd") &&
++	    __atomic_fetch_add(&captures, 1u, __ATOMIC_RELAXED) < 3u) {
++		printf("sheng-gnss-pac: %s[%d] exception type=0x%x code=0x%llx subcode=0x%llx\n",
++		    proc_best_name(get_bsdtask_info(task)), proc_pid(get_bsdtask_info(task)),
++		    exception, (unsigned long long)code[0], codeCnt > 1 ? (unsigned long long)code[1] : 0ULL);
++#if __arm64__
++		arm_saved_state_t *ss = find_user_regs(thread);
++		if (ss != NULL) {
++			uint64_t pc = get_saved_state_pc(ss);
++			/* The boot log's copy (the message buffer wraps long before a late look at it): the last four, with the frame chain. */
++			{
++				struct sheng_exc_record *rec = &sheng_exc_ring[sheng_exc_count & 3];
++				*rec = (struct sheng_exc_record){};
++				strlcpy(rec->name, proc_best_name(get_bsdtask_info(task)), sizeof(rec->name));
++				rec->pid = (uint32_t)proc_pid(get_bsdtask_info(task));rec->type = (uint32_t)exception;
++				rec->pc = pc;rec->lr = get_saved_state_lr(ss);rec->far = get_saved_state_far(ss);rec->esr = get_saved_state_esr(ss);
++				uint64_t fp = get_saved_state_fp(ss);
++				for (unsigned i = 0; thread == current_thread() && i < 12 && fp && !(fp & 7); i++) {
++					uint64_t frame[2];
++					if (copyin((user_addr_t)fp, frame, sizeof(frame)) != 0) {
++						break;
++					}
++					rec->ret[i] = frame[1] & 0x00007fffffffffffULL;rec->frames = i + 1;
++					if (frame[0] <= fp) {
++						break;
++					}
++					fp = frame[0];
++				}
++				sheng_exc_count = sheng_exc_count + 1;
++			}
++			printf("sheng-gnss-pac: pc=0x%llx lr=0x%llx sp=0x%llx far=0x%llx esr=0x%x\n",
++			    pc, get_saved_state_lr(ss), get_saved_state_sp(ss), get_saved_state_far(ss), get_saved_state_esr(ss));
++			for (unsigned r = 0; r < 29; r += 4) {
++				printf("sheng-gnss-pac: x%u=0x%llx 0x%llx 0x%llx 0x%llx\n", r,
++				    get_saved_state_reg(ss, r), get_saved_state_reg(ss, r + 1),
++				    r + 2 < 29 ? get_saved_state_reg(ss, r + 2) : 0ULL, r + 3 < 29 ? get_saved_state_reg(ss, r + 3) : 0ULL);
++			}
++			uint32_t insn[8] = {};
++			if (copyin((user_addr_t)(pc - 16), insn, sizeof(insn)) == 0) {
++				printf("sheng-gnss-pac: insn@pc-16 %08x %08x %08x %08x | %08x %08x %08x %08x\n",
++				    insn[0], insn[1], insn[2], insn[3], insn[4], insn[5], insn[6], insn[7]);
++				if (insn[4] == UINT32_C(0xdac11a30)) {
++					sheng_gnss_object_context(task, ss);
++				}
++			}
++			/* What the fault address maps to: physical page, managed DRAM or not, cache attributes. */
++			extern ppnum_t pmap_find_phys(pmap_t, addr64_t);
++			extern unsigned int pmap_cache_attributes(ppnum_t);
++			extern boolean_t pmap_valid_page(ppnum_t);
++			ppnum_t pn = pmap_find_phys(get_task_pmap(task), get_saved_state_far(ss));
++			printf("sheng-gnss-pac: far page 0x%x managed=%d wimg=0x%x\n", pn, pn ? pmap_valid_page(pn) : -1,
++			    pn ? pmap_cache_attributes(pn) : 0);
++			if (thread == current_thread()) {
++				/* The attributes the MMU uses for this user address (PAR_EL1[63:56] is the MAIR encoding) and SCTLR_EL1. */
++				uint64_t par = 0, sctlr = 0, mair = 0;
++				__asm__ volatile ("at s1e0w, %3\n isb\n mrs %0, par_el1\n mrs %1, sctlr_el1\n mrs %2, mair_el1"
++				    : "=r"(par), "=r"(sctlr), "=r"(mair) : "r"(get_saved_state_far(ss)) : "memory");
++				printf("sheng-gnss-pac: par=0x%llx (attr 0x%llx) sctlr=0x%llx mair=0x%llx\n", par, par >> 56, sctlr, mair);
++				void sheng_dump_user_backtrace(const char *tag);
++				sheng_dump_user_backtrace("sheng-gnss-pac");
++			}
++		}
++#endif /* __arm64__ */
++	}
++#endif /* MACH_BSD */
++}
++
+ static void
+ pac_exception_triage(
+ 	exception_type_t        exception,
+@@ -832,6 +1095,7 @@ pac_exception_triage(
+ 		proc_name = proc_name_address(proc);
+ 
+ 		if (task_is_pac_exception_fatal(task) && !is_address_space_debugged(proc)) {
++			sheng_gnss_pac_capture(exception, code);
+ 			os_log_error(OS_LOG_DEFAULT, "%s: process %s[%d] hit a pac violation\n",
+ 			    __func__, proc_name, pid);
+ 
+@@ -957,9 +1221,115 @@ exception_triage(
+ 		/* Note this may consume control flow if it decides the exception is unrecoverable. */
+ 		maybe_unrecoverable_exception_triage(exception, code);
+ 	}
++#ifdef MACH_BSD
++	/* Processes whose exceptions are dumped: launchd, plus the comma-separated names in sheng-exc-name. */
++	char sheng_exc_names[96] = "backboardd,chronod,liveactivitiesd";
++	PE_parse_boot_argn("sheng-exc-name", sheng_exc_names, sizeof(sheng_exc_names));
++	bool sheng_exc_match = false;
++	if (get_bsdtask_info(task)) {
++		const char *name = proc_best_name(get_bsdtask_info(task));
++		size_t length = strlen(name);
++		for (const char *at = sheng_exc_names; *at;) {
++			const char *end = strchr(at, ',');
++			size_t n = end ? (size_t)(end - at) : strlen(at);
++			if (n == length && !strncmp(at, name, n)) {
++				sheng_exc_match = true;
++			}
++			at += n + (end ? 1 : 0);
++		}
++	}
++	if (get_bsdtask_info(task) && (proc_pid(get_bsdtask_info(task)) == 1 || sheng_exc_match)) {
++		printf("sheng-exc: %s[%d] exception type=0x%x code=0x%llx subcode=0x%llx\n",
++		    proc_best_name(get_bsdtask_info(task)), proc_pid(get_bsdtask_info(task)),
++		    exception, (unsigned long long)code[0], codeCnt > 1 ? (unsigned long long)code[1] : 0ULL);
++#if __arm64__
++		arm_saved_state_t *ss = find_user_regs(thread);
++		if (ss != NULL) {
++			uint64_t pc = get_saved_state_pc(ss);
++			/* The boot log's copy (the message buffer wraps long before a late look at it): the last four, with the frame chain. */
++			{
++				struct sheng_exc_record *rec = &sheng_exc_ring[sheng_exc_count & 3];
++				*rec = (struct sheng_exc_record){};
++				strlcpy(rec->name, proc_best_name(get_bsdtask_info(task)), sizeof(rec->name));
++				rec->pid = (uint32_t)proc_pid(get_bsdtask_info(task));rec->type = (uint32_t)exception;
++				rec->pc = pc;rec->lr = get_saved_state_lr(ss);rec->far = get_saved_state_far(ss);rec->esr = get_saved_state_esr(ss);
++				uint64_t fp = get_saved_state_fp(ss);
++				for (unsigned i = 0; thread == current_thread() && i < 12 && fp && !(fp & 7); i++) {
++					uint64_t frame[2];
++					if (copyin((user_addr_t)fp, frame, sizeof(frame)) != 0) {
++						break;
++					}
++					rec->ret[i] = frame[1] & 0x00007fffffffffffULL;rec->frames = i + 1;
++					if (frame[0] <= fp) {
++						break;
++					}
++					fp = frame[0];
++				}
++				sheng_exc_count = sheng_exc_count + 1;
++			}
++			printf("sheng-exc: pc=0x%llx lr=0x%llx sp=0x%llx far=0x%llx esr=0x%x\n",
++			    pc, get_saved_state_lr(ss), get_saved_state_sp(ss), get_saved_state_far(ss), get_saved_state_esr(ss));
++			for (unsigned r = 0; r < 29; r += 4) {
++				printf("sheng-exc: x%u=0x%llx 0x%llx 0x%llx 0x%llx\n", r,
++				    get_saved_state_reg(ss, r), get_saved_state_reg(ss, r + 1),
++				    r + 2 < 29 ? get_saved_state_reg(ss, r + 2) : 0ULL, r + 3 < 29 ? get_saved_state_reg(ss, r + 3) : 0ULL);
++			}
++			uint32_t insn[8] = {};
++			if (copyin((user_addr_t)(pc - 16), insn, sizeof(insn)) == 0) {
++				printf("sheng-exc: insn@pc-16 %08x %08x %08x %08x | %08x %08x %08x %08x\n",
++				    insn[0], insn[1], insn[2], insn[3], insn[4], insn[5], insn[6], insn[7]);
++			}
++			/* What the fault address maps to: physical page, managed DRAM or not, cache attributes. */
++			extern ppnum_t pmap_find_phys(pmap_t, addr64_t);
++			extern unsigned int pmap_cache_attributes(ppnum_t);
++			extern boolean_t pmap_valid_page(ppnum_t);
++			ppnum_t pn = pmap_find_phys(get_task_pmap(task), get_saved_state_far(ss));
++			printf("sheng-exc: far page 0x%x managed=%d wimg=0x%x\n", pn, pn ? pmap_valid_page(pn) : -1,
++			    pn ? pmap_cache_attributes(pn) : 0);
++			if (thread == current_thread()) {
++				/* The attributes the MMU uses for this user address (PAR_EL1[63:56] is the MAIR encoding) and SCTLR_EL1. */
++				uint64_t par = 0, sctlr = 0, mair = 0;
++				__asm__ volatile ("at s1e0w, %3\n isb\n mrs %0, par_el1\n mrs %1, sctlr_el1\n mrs %2, mair_el1"
++				    : "=r"(par), "=r"(sctlr), "=r"(mair) : "r"(get_saved_state_far(ss)) : "memory");
++				printf("sheng-exc: par=0x%llx (attr 0x%llx) sctlr=0x%llx mair=0x%llx\n", par, par >> 56, sctlr, mair);
++				void sheng_dump_user_backtrace(const char *tag);
++				sheng_dump_user_backtrace("sheng-exc");
++			}
++		}
++#endif /* __arm64__ */
++	}
++#endif /* MACH_BSD */
+ 	return exception_triage_thread(exception, code, codeCnt, thread);
+ }
+ 
++#if __arm64__
++/* Print the current thread's user registers and frame-pointer chain (launchd bring-up diagnostics). */
++void sheng_dump_user_backtrace(const char *tag);
++void
++sheng_dump_user_backtrace(const char *tag)
++{
++	arm_saved_state_t *ss = find_user_regs(current_thread());
++	if (ss == NULL) {
++		return;
++	}
++	printf("sheng-ubt %s: pc=0x%llx lr=0x%llx sp=0x%llx fp=0x%llx x0=0x%llx x1=0x%llx x2=0x%llx\n", tag,
++	    get_saved_state_pc(ss), get_saved_state_lr(ss), get_saved_state_sp(ss), get_saved_state_fp(ss),
++	    get_saved_state_reg(ss, 0), get_saved_state_reg(ss, 1), get_saved_state_reg(ss, 2));
++	uint64_t fp = get_saved_state_fp(ss);
++	for (int i = 0; i < 32 && fp != 0 && (fp & 7) == 0; i++) {
++		uint64_t frame[2];
++		if (copyin((user_addr_t)fp, frame, sizeof(frame)) != 0) {
++			break;
++		}
++		printf("sheng-ubt %s: #%d fp=0x%llx ret=0x%llx\n", tag, i, fp, frame[1] & 0x00007fffffffffffULL);
++		if (frame[0] <= fp) {
++			break;
++		}
++		fp = frame[0];
++	}
++}
++#endif /* __arm64__ */
++
+ kern_return_t
+ bsd_exception(
+ 	exception_type_t        exception,
+diff --git a/osfmk/kern/ipc_kobject.c b/osfmk/kern/ipc_kobject.c
+index d4272a1..7923f81 100644
+--- a/osfmk/kern/ipc_kobject.c
++++ b/osfmk/kern/ipc_kobject.c
+@@ -129,6 +129,8 @@
+ #include <ipc/ipc_kmsg.h>
+ #include <ipc/ipc_policy.h>
+ #include <ipc/ipc_port.h>
++
++extern boolean_t native_kobj_map_grant(ipc_port_t port, mach_msg_id_t msgh_id);
+ #include <ipc/ipc_voucher.h>
+ #include <kern/sync_sema.h>
+ #include <kern/work_interval.h>
+@@ -562,14 +564,27 @@ ipc_kobject_server_internal(
+ 	int idx = ptr->kobjidx;
+ 	uint8_t *filter_mask = task_get_mach_kobj_filter_mask(curtask);
+ 
+-	/* Check kobject mig filter mask, if exists. */
++	/* Check kobject mig filter mask, if exists. The native GPU driver's own user client is mapped and unmapped by its
++	 * sandboxed Metal clients (iconservicesagent, the poster extensions), which the original profiles never let reach
++	 * io_connect_map_memory_into_task: native_kobj_map_grant lets those two routines through for that client only. */
+ 	if (filter_mask != NULL &&
+ 	    (idx == KOBJ_IDX_NOT_SET || !bitstr_test(filter_mask, idx)) &&
+-	    mac_task_kobj_msg_evaluate != NULL) {
++	    mac_task_kobj_msg_evaluate != NULL &&
++	    !native_kobj_map_grant(port, request_msgh_id)) {
+ 		/* No index registered by Sandbox, or not in filter mask: evaluate policy. */
+ 		kern_return_t kr = mac_task_kobj_msg_evaluate(curproc,
+ 		    request_msgh_id, idx);
+ 		if (kr != KERN_SUCCESS) {
++			/* 071 lsd repeatedly denied the original64-bit IOKit notification
++			 * registration. Record one actual MIG identity before preserving
++			 * the existing denial; no permission or return-value change. */
++			static unsigned nezha_lsd_denial_recorded;
++			const char *name = curproc ? proc_name_address(curproc) : NULL;
++			if (idx == 136 && name && strcmp(name, "lsd") == 0 &&
++			    !__atomic_exchange_n(&nezha_lsd_denial_recorded, 1, __ATOMIC_RELAXED)) {
++				printf("NEZHA CAMERA LS: denied pid=%d mig=%d id=%d bytes=%u result=%d\n",
++				    proc_pid(curproc), idx, request_msgh_id, req_hdr->msgh_size, kr);
++			}
+ 			ipc_kobject_set_reply_error_status(reply, kr);
+ 			goto skip_kobjcall;
+ 		}

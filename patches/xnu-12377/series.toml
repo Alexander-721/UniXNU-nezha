@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Ordered device-scope XNU patch series for Xiaomi 17 Ultra (nezha) on ios27 (YouNiXNU uck-12377).
+
+schema_version = 1
+device = "nezha"
+xnu = "xnu-12377"
+
+[[patch]]
+file = "0001-arm64-cpu-topology-idle.patch"
+sha256 = "f54fef0d2634e7ba1e77ea3332cc67b77b6d29fb741a4c06641136ecde542f21"
+reason = "SM8850 asymmetric 6+2 CPU topology, PSCI core/cluster idle retention, range TLBI, fast-priority scheduling, 19.2 MHz RT quantum clamp, MMIO recovery, and development overhead trimming."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK upgrade or upstream SM8850/iOS 27 landing"
+origin = "device/xiaomi/nezha:patches/xnu-12377/0001-arm64-cpu-topology-idle.patch"
+
+[[patch]]
+file = "0002-vm-dyld-4k-pages.patch"
+sha256 = "3a76042686461c960737d124e2061fc48ba4383f2779ea339aade2fe830b9803"
+reason = "4 KiB page dyld/shared-region pager support, text-fixup trampoline capacity, reclaimed-page fault handling, and IconServices memory limit policy."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK upgrade or upstream SM8850/iOS 27 landing"
+origin = "device/xiaomi/nezha:patches/xnu-12377/0002-vm-dyld-4k-pages.patch"
+
+[[patch]]
+file = "0003-vfs-bindfs-union-storage.patch"
+sha256 = "34f63767a14d6c27ac1b1075bf9057e8f00efa119116b10ae1c808be04983a60"
+reason = "Non-root MNT_UNION directory traversal for stacked bindfs overlays, complete bindfs volume attributes (ATTR_CMN_FULLPATH and create time), and ordered unmount/shutdown lifecycle."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK upgrade or upstream SM8850/iOS 27 landing"
+origin = "device/xiaomi/nezha:patches/xnu-12377/0003-vfs-bindfs-union-storage.patch"
+
+[[patch]]
+file = "0004-iokit-graphics-media.patch"
+sha256 = "b71be992455c033ea5ffb56f328ca69a01d3b66c90ef3f523f4a81018695e3a5"
+reason = "iOS 27 IOKit/libkern ABI adaptations, Adreno 840 external IPC and CPU mapping scope, VideoToolbox/IOSurface kobject mapping grants, late Wi-Fi/AES personality matching, and exception hooks."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK upgrade or upstream SM8850/iOS 27 landing"
+origin = "device/xiaomi/nezha:patches/xnu-12377/0004-iokit-graphics-media.patch"
+
+[[patch]]
+file = "0005-bsd-exec-addons-runtime.patch"
+sha256 = "9426eff067c45a4ec43b03059f99218d564efe80dcf8bc97b7f7a844fd79f002"
+reason = "iOS 27 boot and exec runtime, unified kernel addon overlay mounts, persistent LaunchServices .csstore state management, pinned source-storage startup, hardware model sysctls, and CPUTOP telemetry."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK upgrade or upstream SM8850/iOS 27 landing"
+origin = "device/xiaomi/nezha:patches/xnu-12377/0005-bsd-exec-addons-runtime.patch"
+
+[[patch]]
+file = "0006-security-mac-device-policy.patch"
+sha256 = "471215c68247678a3a46d5dedee51c7516773d10f6a7701d32be3f5c0087f59c"
+reason = "Unified launch identity, device-node access policy, and Camera service dyld/LaunchServices registration policy."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK upgrade or upstream SM8850/iOS 27 landing"
+origin = "device/xiaomi/nezha:patches/xnu-12377/0006-security-mac-device-policy.patch"
+
+[[patch]]
+file = "0007-user-trust-data-volume.patch"
+sha256 = "0817d95d66382cbab57e319fe8317fba3b4f3c3af2d440dad20e3fc96043930e"
+reason = "Local user-volume trust cache verification for signed board userland binaries."
+owner = "ht94911"
+review_when = "Re-evaluate on UCK upgrade or upstream SM8850/iOS 27 landing"
+origin = "device/xiaomi/nezha:patches/xnu-12377/0007-user-trust-data-volume.patch"

@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# YouNiXNU BoardConfig for Xiaomi 17 Ultra (nezha, SM8850).
+
+schema_version = 1
+
+[board]
+boot_chain = "edk2-uefi"
+image_format = "android-bootimg-v4"
+defconfig = "nezha_ios27_defconfig"
+config_fragments = [
+    "hardware/qcom/sm8850/configs/sm8850.config",
+]
+boot_args = [
+    "debug=0x14e",
+    "cpus=8",
+    "boot-progress=2",
+    "native-source-storage=1",
+    "native-source-storage-require-usb=0",
+    "native-ufs-root=1",
+    "sheng-data-persist=2",
+    "ram-data-volatile-4g=0",
+    "nezha-reboot-after=0",
+    "nezha-panic-reset=0",
+    "qcom-usb-debug=1",
+    "qcom-usb-ctl=1",
+    "nezha-usb-reboot=1",
+    "use_contiguous_hint=0",
+    "sheng-pmgr=2",
+    "sheng-disable-watchdogd=1",
+    "offline-mobile-graphics-load=1",
+    "offline-legacy-register=1",
+    "offline-legacy-gop=1",
+    "offline-legacy-unit-scale=3",
+    "offline-legacy-pm=1",
+    "offline-legacy-validate=1",
+    "offline-legacy-transfer=1",
+    "offline-legacy-cpu-present=1",
+    "offline-legacy-phase=4",
+    "offline-key-events=1",
+    "sheng-aks=1",
+    "offline-hid-input=1",
+    "offline-hid-home=1",
+    "sheng-touch-hid=1",
+    "nezha-input=1",
+    "nezha-touch=15",
+    "nezha-backlight=1",
+    "nezha-gpu-metal=1",
+    "sheng-aks-sls=3",
+    "gpu-addon=1",
+    "no-lc=1",
+    "boot-diag-overlay=0",
+    "trace=0",
+    "nezha-cpufreq-frame-ms=160",
+    "na=3",
+    "na-mic-ready=1",
+    "nezha-haptics=3",
+    "nezha-haptics-ios=2",
+    "nezha-power=12",
+    "nezha-power-adc=4",
+    "appsync=1",
+    "nezha-camera=6",
+    "ns=1",
+    "sheng-disable-jobs=com.apple.modelcatalogd,com.apple.PerfPowerServices",
+    "vm_compression_limit=1048576",
+    "nv=1",
+]
+
+[board.partition_layout]
+payload_volume = "NEZHA_IOS27"
+payload_size_mib = 168
+bootimg_header_version = 4
+
+[kernel]
+source_path = "kernel/common"
+configuration = "DEVELOPMENT"
+target_arch = "arm64e"
+build_entry = "build/bin/uni-legacy-kernel"
+make_args = [
+    "ARCH_CONFIGS=ARM64",
+    "MACHINE_CONFIGS=BCM2837",
+    "KERNEL_CONFIGS=DEVELOPMENT",
+    "SDKROOT=iphoneos",
+    "ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64e",
+    "RC_DARWIN_KERNEL_VERSION=25.5.0",
+    "RC_PROJECT_SOURCE_VERSION=12377.121.6",
+    "BUILD_LTO=0",
+    "BOUND_CHECKS=0",
+    "UBSAN_MINIMAL_RUNTIME=DEBUG",
+    "BUILD_WERROR=0",
+    "ZERO_AR_DATE=1",
+]
+extra_cflags = [
+    "-Wno-reserved-identifier",
+    "-Wno-pre-c11-compat",
+    "-Wno-missing-designated-field-initializers",
+    "-Wno-suggest-override",
+    "-Wno-unnecessary-virtual-specifier",
+    "-Wno-suggest-destructor-override",
+    "-Wno-ms-bitfield-padding",
+]
+arm64_link_addr = "0xfffffff007004000"
+arm64_plkseg_addr = "0xfffffff004004000"
+large_memory_define = "-UARM_LARGE_MEMORY"
+
+[dtb]
+dts = "dts/nezha.dts"
+include_dirs = ["dts", "hardware/qcom/sm8850/dts"]
+adt_pipeline = "adt/pipeline"
+adt_config = "adt/ios27.toml"
+required_inputs = ["dts/nezha.dts", "hardware/qcom/sm8850/dts/sm8850.dtsi"]
+normalizations = ["/device-tree/chosen/random-seed"]
+
+[vars]
+LEGACY_BOARD_TOML_SHA256 = "4c2ca61e0ba9bf23c9bd8924beca85a999f0c9cd5ea133e4579416b3531a4dbc"
+LEGACY_DEFCONFIG_SHA256 = "96f5f5663ca003b66ab23865639b90a2a10f144f5be5c6ca7710499a4c1226c6"
+LEGACY_PAYLOAD_VOLUME = "NEZHA_IOS27"

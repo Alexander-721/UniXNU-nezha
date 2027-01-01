@@ -26,10 +26,15 @@ def soc_source(explicit):
     if explicit:
         return Path(explicit).resolve()
     device = Path(os.environ['UNIXNU_DEVICE']).resolve()
-    entries = tomllib.loads((device/'local.toml').read_text()).get('source', [])
-    for entry in entries:
-        if entry.get('name') == 'sm8850' and entry.get('kind') == 'soc' and entry.get('local'):
-            return (device/entry['local']).resolve()
+    local_toml = device / 'local.toml'
+    if local_toml.is_file():
+        entries = tomllib.loads(local_toml.read_text()).get('source', [])
+        for entry in entries:
+            if entry.get('name') == 'sm8850' and entry.get('kind') == 'soc' and entry.get('local'):
+                return (device / entry['local']).resolve()
+    for cand in (device / 'soc', device.parents[2] / 'hardware/qcom/sm8850'):
+        if cand.is_dir():
+            return cand.resolve()
     raise ValueError('select the fixed sm8850 local source')
 
 def stage(tree, soc=None, check=False):
@@ -65,7 +70,9 @@ def stage(tree, soc=None, check=False):
             subprocess.run(['git','apply','--check',str(integration/name)],cwd=output/'device',check=True)
             subprocess.run(['git','apply',str(integration/name)],cwd=output/'device',check=True)
     # components/sm8850 already includes stream-count & shared-ipcc-append.
-    subprocess.run(['git','apply',str(integration/'format2-baseband-node.patch')],cwd=output/'framework',check=True)
+    _dt_txt=(output/'framework/scripts/unixnu/devicetree.py').read_text()
+    if "k not in ('root', 'chosen', 'defaults', 'options', 'product', 'buttons')" not in _dt_txt:
+        subprocess.run(['git','apply',str(integration/'format2-baseband-node.patch')],cwd=output/'framework',check=True)
     source=output/'ShengUfs/NativeUfs.cpp';body=source.read_text();marker='static int loadRootExtents(const char **why) {'
     if body.count(marker)!=1:raise ValueError('ShengUfs insertion point differs')
     source.write_text(body.replace(marker,'#include "NbUfsReadOnly.inc"\n\n'+marker))

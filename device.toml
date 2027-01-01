@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# YouNiXNU device definition for Xiaomi 17 Ultra (nezha, Qualcomm SM8850 / Adreno 840).
+
+schema_version = 1
+
+[device]
+codename = "nezha"
+vendor = "xiaomi"
+soc = "sm8850"
+arch = "arm64e"
+page_size = 4096
+platform_path = "hardware/qcom/sm8850"
+display_name = "Xiaomi 17 Ultra (nezha)"
+
+[hardware]
+dts_entry = "dts/nezha.dts"
+dts_include_dirs = ["dts", "hardware/qcom/sm8850/dts"]
+adt_generator = "adt/pipeline"
+adt_inputs = ["dts/nezha.dts", "hardware/qcom/sm8850/dts/sm8850.dtsi"]
+
+[provenance]
+license_status = "BSD-2-Clause-Patent"
+upstream_origin = "https://github.com/ht94911/UniXNU-nezha"
+notes = "Xiaomi 17 Ultra (SM8850) YouNiXNU device tree for iOS 27.0.1 (24A446)."

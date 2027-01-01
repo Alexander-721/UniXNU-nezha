@@ -1,0 +1,343 @@
+diff --git a/bsd/kern/sys_generic.c b/bsd/kern/sys_generic.c
+index edac75b..f94000c 100644
+--- a/bsd/kern/sys_generic.c
++++ b/bsd/kern/sys_generic.c
+@@ -930,7 +930,13 @@ ioctl(struct proc *p, struct ioctl_args *uap, __unused int32_t *retval)
+ 	context.vc_ucred = fp->fp_glob->fg_cred;
+ 
+ #if CONFIG_MACF
++	extern boolean_t nezha_haptics_ioctl(vfs_context_t, vnode_t, u_long) __attribute__((weak_import));
+ 	error = mac_file_check_ioctl(context.vc_ucred, fp->fp_glob, com);
++	extern boolean_t nezha_iris_ioctl_allowed(vfs_context_t, vnode_t, u_long) __attribute__((weak_import));
++	if (error == EPERM && fp->f_type == DTYPE_VNODE && nezha_haptics_ioctl &&
++	    nezha_haptics_ioctl(&context, (vnode_t)fp_get_data(fp), com)) error = 0;
++	if (error == EPERM && fp->f_type == DTYPE_VNODE && nezha_iris_ioctl_allowed &&
++	    nezha_iris_ioctl_allowed(&context, (vnode_t)fp_get_data(fp), com)) error = 0;
+ 	if (error) {
+ 		goto out;
+ 	}
+diff --git a/security/mac_base.c b/security/mac_base.c
+index 9f90247..752e0c3 100644
+--- a/security/mac_base.c
++++ b/security/mac_base.c
+@@ -86,6 +86,8 @@
+ #include <sys/filedesc.h>
+ #include <sys/proc.h>
+ #include <sys/proc_internal.h>
++#include <sys/codesign.h>
++#include <pexpert/pexpert.h>
+ #include <sys/kauth.h>
+ #include <sys/sysproto.h>
+ 
+@@ -1545,6 +1547,39 @@ mac_proc_check_mac_syscall(proc_t p, const char *target, int callnum)
+ 	return error;
+ }
+ 
++/* The supplied 24A446 dyld asks AMFI call90 for path-variable policy.
++ * Enable the selected camera plugin only for the original signed daemon
++ * in explicit camera mode6; every other AMFI answer remains unchanged. */
++static bool
++nezha_camera_dyld_owner(proc_t p)
++{
++	unsigned mode = 0;
++	if (!PE_parse_boot_argn("nezha-camera", &mode, sizeof(mode)) || mode != 6 ||
++	    proc_original_ppid(p) != 1 || !(proc_getcsflags(p) & CS_VALID)) {
++		return false;
++	}
++	struct cs_blob *blob = csvnode_get_blob(p->p_textvp, p->p_textoff);
++	const char *identity = blob ? csblob_get_identity(blob) : NULL;
++	uint8_t hash[CS_CDHASH_LEN];
++	static const uint8_t daemon_hash[CS_CDHASH_LEN] = {
++	    0xca, 0x24, 0xf7, 0x1b, 0x70, 0x27, 0x47, 0xd2, 0xed, 0x01,
++	    0x2c, 0x3a, 0xed, 0x2d, 0xaa, 0x4f, 0x00, 0x70, 0x6c, 0x45
++	};
++	static const uint8_t lsd_hash[CS_CDHASH_LEN] = {
++	    0xea, 0x57, 0xfe, 0x6d, 0xbb, 0x8d, 0x64, 0x09, 0x30, 0x3e,
++	    0x21, 0x67, 0x59, 0x80, 0xe2, 0xf7, 0x91, 0x65, 0x80, 0x14
++	};
++	static const uint8_t camera_hash[CS_CDHASH_LEN] = {
++	    0xb5, 0x7d, 0x77, 0xb3, 0xd3, 0xed, 0x97, 0x1e, 0x9d, 0x25,
++	    0xeb, 0x60, 0x28, 0xd8, 0x70, 0x9d, 0xba, 0x4f, 0x0f, 0x57
++	};
++	return identity && proc_getcdhash(p, hash) == 0 &&
++	       ((!strcmp(identity, "com.apple.cameracaptured") &&
++	         !memcmp(hash, daemon_hash, sizeof(hash))) ||
++	        (!strcmp(identity, "com.apple.lsd") && !memcmp(hash, lsd_hash, sizeof(hash))) ||
++	        (!strcmp(identity, "com.apple.camera") && !memcmp(hash, camera_hash, sizeof(hash))));
++}
++
+ /*
+  * __mac_syscall: Perform a MAC policy system call
+  *
+@@ -1614,6 +1649,24 @@ __mac_syscall(proc_t p, struct __mac_syscall_args *uap, int *retv __unused)
+ 	}
+ 
+ done:
++	if (error == 0 && uap->call == 90 && !strcmp(target, "AMFI") &&
++	    nezha_camera_dyld_owner(p)) {
++		/* Actual dyld _amfi_check_dyld_policy_self passes two64-bit
++		 * fields: input flags and the user pointer to output flags. */
++		struct { uint64_t input; user_addr_t output; } policy;
++		uint64_t flags = 0;
++		error = copyin(uap->arg, &policy, sizeof(policy));
++		if (error == 0) error = copyin(policy.output, &flags, sizeof(flags));
++		if (error == 0) {
++			const uint64_t original = flags;
++			flags |= (UINT64_C(1) << 1) | (UINT64_C(1) << 4);
++			error = copyout(&flags, policy.output, sizeof(flags));
++			if (error == 0) {
++				printf("NEZHA CAMERA: dyld policy pid=%d before=%llx after=%llx\n",
++				    proc_getpid(p), (unsigned long long)original, (unsigned long long)flags);
++			}
++		}
++	}
+ 	return error;
+ }
+ 
+diff --git a/security/mac_file.c b/security/mac_file.c
+index 4019395..b7151ec 100644
+--- a/security/mac_file.c
++++ b/security/mac_file.c
+@@ -81,6 +81,15 @@ mac_file_check_ioctl(struct ucred *cred, struct fileglob *fg, u_long cmd)
+ 	int error;
+ 
+ 	MAC_CHECK(file_check_ioctl, cred, fg, NULL, cmd);
++	extern bool nezha_camera_exposure_ioctl_allowed(vfs_context_t, vnode_t, u_long) __attribute__((weak_import));
++	if (error == EPERM && cmd == 0x80184e31UL && fg &&
++	    FILEGLOB_DTYPE(fg) == DTYPE_VNODE && nezha_camera_exposure_ioctl_allowed &&
++	    nezha_camera_exposure_ioctl_allowed(vfs_context_current(), (vnode_t)fg_get_data(fg), cmd))
++		return 0;
++	extern boolean_t nezha_iris_ioctl_allowed(vfs_context_t, vnode_t, u_long) __attribute__((weak_import));
++	if (error == EPERM && fg && FILEGLOB_DTYPE(fg) == DTYPE_VNODE && nezha_iris_ioctl_allowed &&
++	    nezha_iris_ioctl_allowed(vfs_context_current(), (vnode_t)fg_get_data(fg), cmd))
++		return 0;
+ 	return error;
+ }
+ 
+diff --git a/security/mac_process.c b/security/mac_process.c
+index aef8c07..dcf0d34 100644
+--- a/security/mac_process.c
++++ b/security/mac_process.c
+@@ -78,6 +78,8 @@
+ #include <kern/task.h>
+ #include <kern/zalloc.h>
+ #include <pexpert/pexpert.h>
++#include <pexpert/device_tree.h>
++#include <sys/codesign.h>
+ 
+ #include <os/hash.h>
+ 
+@@ -915,6 +917,79 @@ mac_proc_check_settid(proc_t curp, uid_t uid, gid_t gid)
+ // entry are valid: the constraint category of an owner or cryptex binary is not the platform one. The original release
+ // AMFI ignores its own amfi_* boot arguments, so the check is cleared here when the board asks for it. An option of the
+ // instrumented board only: the boot argument, not the default, decides.
++static bool
++nezha_cellular_request_launch(proc_t p, struct image_params *imgp)
++{
++	DTEntry chosen = NULL;
++	const void *property = NULL;
++	unsigned int length = 0;
++	uint32_t selected = 0, demand = 0;
++	if (SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess ||
++	    SecureDTGetProperty(chosen, "nezha-cellular-launch", &property, &length) != kSuccess ||
++	    property == NULL || length != sizeof(selected)) {
++		return false;
++	}
++	memcpy(&selected, property, sizeof(selected));
++	if (SecureDTGetProperty(chosen, "nezha-cellular-demand", &property, &length) != kSuccess ||
++	    property == NULL || length != sizeof(demand)) {
++		return false;
++	}
++	memcpy(&demand, property, sizeof(demand));
++	struct _posix_spawnattr *attr = imgp->ip_px_sa;
++	bool spawn = (imgp->ip_flags & IMGPF_SPAWN) != 0;
++	bool setexec = (imgp->ip_flags & IMGPF_EXEC) != 0 &&
++	    attr && (attr->psa_flags & POSIX_SPAWN_SETEXEC) != 0;
++	if (selected != 29 || demand != 21 || (!spawn && !setexec) || imgp->ip_scriptvp ||
++	    attr == NULL || attr->psa_launch_type != CS_LAUNCH_TYPE_SYSTEM_SERVICE ||
++	    proc_original_ppid(p) != 1 || !(imgp->ip_csflags & CS_VALID)) {
++		return false;
++	}
++	struct cs_blob *blob = csvnode_get_blob(imgp->ip_vp, imgp->ip_arch_offset);
++	const uint8_t *hash = blob ? csblob_get_cdhash(blob) : NULL;
++	const char *identity = blob ? csblob_get_identity(blob) : NULL;
++	static const uint8_t helper_hash[CS_CDHASH_LEN] = {
++	    0xd9, 0xbb, 0xe1, 0xe1, 0x0a, 0xa9, 0x4f, 0x3d, 0x1b, 0x4a,
++	    0xc2, 0x96, 0xfa, 0xc4, 0x14, 0x24, 0x6e, 0x35, 0x7c, 0x3c
++	};
++	return hash && identity &&
++	       strcmp(identity, "org.unixnu.nezha.cellular-demand") == 0 &&
++	       memcmp(hash, helper_hash, sizeof(helper_hash)) == 0;
++}
++
++static bool
++nezha_camera_discovery_launch(proc_t p, struct image_params *imgp)
++{
++	unsigned selected = 0;
++	if (!PE_parse_boot_argn("nezha-camera", &selected, sizeof(selected)) || selected != 6) {
++		return false;
++	}
++	struct _posix_spawnattr *attr = imgp->ip_px_sa;
++	bool spawn = (imgp->ip_flags & IMGPF_SPAWN) != 0;
++	bool setexec = (imgp->ip_flags & IMGPF_EXEC) != 0 &&
++	    attr && (attr->psa_flags & POSIX_SPAWN_SETEXEC) != 0;
++	if ((!spawn && !setexec) || imgp->ip_scriptvp ||
++	    attr == NULL || attr->psa_launch_type != CS_LAUNCH_TYPE_SYSTEM_SERVICE ||
++	    proc_original_ppid(p) != 1 || !(imgp->ip_csflags & CS_VALID)) {
++		return false;
++	}
++	struct cs_blob *blob = csvnode_get_blob(imgp->ip_vp, imgp->ip_arch_offset);
++	const uint8_t *hash = blob ? csblob_get_cdhash(blob) : NULL;
++	const char *identity = blob ? csblob_get_identity(blob) : NULL;
++	static const uint8_t enumerator_hash[CS_CDHASH_LEN] = {
++	    0xf0, 0x92, 0x33, 0x1c, 0x0b, 0x92, 0xf4, 0xb7, 0xf7, 0xb9,
++	    0x78, 0x4a, 0x3d, 0x0d, 0x15, 0xa9, 0x1b, 0xaa, 0x02, 0x9f
++	};
++	static const uint8_t launcher_hash[CS_CDHASH_LEN] = {
++	    0x6f, 0x45, 0x75, 0xd5, 0x81, 0x99, 0x7d, 0xcc, 0xad, 0x30,
++	    0x61, 0xd6, 0xe2, 0x88, 0xe1, 0xca, 0x02, 0xa6, 0x8c, 0xb6
++	};
++	return hash && identity &&
++	       ((strcmp(identity, "org.unixnu.nezha.camera-enumerate") == 0 &&
++	         memcmp(hash, enumerator_hash, sizeof(enumerator_hash)) == 0) ||
++	        (strcmp(identity, "org.unixnu.nezha.camera-launch") == 0 &&
++	         memcmp(hash, launcher_hash, sizeof(launcher_hash)) == 0));
++}
++
+ int
+ mac_proc_check_launch_constraints(proc_t curp, struct image_params *imgp, os_reason_t *reasonp)
+ {
+@@ -922,6 +997,9 @@ mac_proc_check_launch_constraints(proc_t curp, struct image_params *imgp, os_rea
+ 	if (PE_parse_boot_argn("no-lc", &skip, sizeof(skip)) && skip != 0) {
+ 		return 0;
+ 	}
++	if (nezha_cellular_request_launch(curp, imgp) || nezha_camera_discovery_launch(curp, imgp)) {
++		return 0;
++	}
+ 	char *fatal_failure_desc = NULL;
+ 	size_t fatal_failure_desc_len = 0;
+ 
+diff --git a/security/mac_vfs.c b/security/mac_vfs.c
+index dd66717..d20036b 100644
+--- a/security/mac_vfs.c
++++ b/security/mac_vfs.c
+@@ -69,6 +69,10 @@
+ #include <sys/systm.h>
+ #include <sys/kernel.h>
+ #include <sys/proc.h>
++#include <sys/proc_internal.h>
++#include <sys/codesign.h>
++#include <pexpert/pexpert.h>
++#include <sys/fcntl.h>
+ #include <sys/kauth.h>
+ 
+ #include <sys/file_internal.h>
+@@ -89,6 +93,11 @@
+ 
+ #include <security/mac_internal.h>
+ 
++extern boolean_t nezha_haptics_vnode(vfs_context_t, vnode_t, struct componentname *) __attribute__((weak_import));
++extern boolean_t nezha_haptics_ioctl(vfs_context_t, vnode_t, u_long) __attribute__((weak_import));
++extern boolean_t nezha_iris_vnode(vfs_context_t, vnode_t, struct componentname *) __attribute__((weak_import));
++extern boolean_t nezha_iris_ioctl_allowed(vfs_context_t, vnode_t, u_long) __attribute__((weak_import));
++
+ /* convert {R,W,X}_OK values to V{READ,WRITE,EXEC} */
+ #define ACCESS_MODE_TO_VNODE_MASK(m)    (m << 6)
+ 
+@@ -931,6 +940,33 @@ mac_cred_check_label_update_execve(vfs_context_t ctx, struct vnode *vp, off_t of
+ 	return result;
+ }
+ 
++extern bool nezha_camera_native_node(vnode_t) __attribute__((weak_import));
++static bool
++nezha_camera_node_reader(vfs_context_t ctx, vnode_t vp)
++{
++    unsigned mode = 0;
++    if (!nezha_camera_native_node || !nezha_camera_native_node(vp) ||
++        !PE_parse_boot_argn("nezha-camera", &mode, sizeof(mode)) || mode != 6 ||
++        kauth_cred_getuid(vfs_context_ucred(ctx)) != 501) return false;
++    proc_t p = vfs_context_proc(ctx);
++    if (!p || proc_original_ppid(p) != 1 || !(proc_getcsflags(p) & CS_VALID)) return false;
++    struct cs_blob *blob = csvnode_get_blob(p->p_textvp, p->p_textoff);
++    const char *identity = blob ? csblob_get_identity(blob) : NULL;
++    uint8_t hash[CS_CDHASH_LEN];
++    static const uint8_t daemon_hash[CS_CDHASH_LEN] = {
++        0xca, 0x24, 0xf7, 0x1b, 0x70, 0x27, 0x47, 0xd2, 0xed, 0x01,
++        0x2c, 0x3a, 0xed, 0x2d, 0xaa, 0x4f, 0x00, 0x70, 0x6c, 0x45
++    };
++    return identity && !strcmp(identity, "com.apple.cameracaptured") &&
++        proc_getcdhash(p, hash) == 0 && !memcmp(hash, daemon_hash, sizeof(hash));
++}
++
++bool
++nezha_camera_exposure_ioctl_allowed(vfs_context_t ctx, vnode_t vp, u_long cmd)
++{
++    return cmd == 0x80184e31UL && nezha_camera_node_reader(ctx, vp);
++}
++
+ int
+ mac_vnode_check_access(vfs_context_t ctx, struct vnode *vp,
+     int acc_mode)
+@@ -954,6 +990,8 @@ mac_vnode_check_access(vfs_context_t ctx, struct vnode *vp,
+ 	VFS_KERNEL_DEBUG_START1(29, vp);
+ 	MAC_CHECK(vnode_check_access, cred, vp, mac_vnode_label(vp), mask);
+ 	VFS_KERNEL_DEBUG_END1(29, vp);
++	if (error == EPERM && acc_mode == R_OK && nezha_camera_node_reader(ctx, vp)) return 0;
++	if (error == EPERM && nezha_iris_vnode && nezha_iris_vnode(ctx, vp, NULL)) return 0;
+ 	return error;
+ }
+ 
+@@ -1510,6 +1548,9 @@ mac_vnode_check_ioctl(vfs_context_t ctx, struct vnode *vp, u_long cmd)
+ 	VFS_KERNEL_DEBUG_START1(46, vp);
+ 	MAC_CHECK(vnode_check_ioctl, cred, vp, mac_vnode_label(vp), cmd);
+ 	VFS_KERNEL_DEBUG_END1(46, vp);
++	if (error == EPERM && nezha_haptics_ioctl && nezha_haptics_ioctl(ctx, vp, cmd)) return 0;
++	if (error == EPERM && nezha_camera_exposure_ioctl_allowed(ctx, vp, cmd)) return 0;
++	if (error == EPERM && nezha_iris_ioctl_allowed && nezha_iris_ioctl_allowed(ctx, vp, cmd)) return 0;
+ 	return error;
+ }
+ 
+@@ -1654,6 +1695,8 @@ mac_vnode_check_lookup(vfs_context_t ctx, struct vnode *dvp,
+ 	VFS_KERNEL_DEBUG_START1(51, dvp);
+ 	MAC_CHECK(vnode_check_lookup, cred, dvp, mac_vnode_label(dvp), cnp);
+ 	VFS_KERNEL_DEBUG_END1(51, dvp);
++	if (error == EPERM && nezha_haptics_vnode && nezha_haptics_vnode(ctx, dvp, cnp)) return 0;
++	if (error == EPERM && nezha_iris_vnode && nezha_iris_vnode(ctx, dvp, cnp)) return 0;
+ 	return error;
+ }
+ 
+@@ -1676,6 +1719,9 @@ mac_vnode_check_open(vfs_context_t ctx, struct vnode *vp, int acc_mode)
+ 	VFS_KERNEL_DEBUG_START1(52, vp);
+ 	MAC_CHECK(vnode_check_open, cred, vp, mac_vnode_label(vp), acc_mode);
+ 	VFS_KERNEL_DEBUG_END1(52, vp);
++	if (error == EPERM && (acc_mode & (FREAD | FWRITE)) == FWRITE && nezha_haptics_vnode && nezha_haptics_vnode(ctx, vp, NULL)) return 0;
++	if (error == EPERM && (acc_mode & (FREAD | FWRITE)) == FREAD && nezha_camera_node_reader(ctx, vp)) return 0;
++	if (error == EPERM && nezha_iris_vnode && nezha_iris_vnode(ctx, vp, NULL)) return 0;
+ 	return error;
+ }
+ 
+@@ -1701,6 +1747,7 @@ mac_vnode_check_read(vfs_context_t ctx, struct ucred *file_cred,
+ 	    mac_vnode_label(vp));
+ 	VFS_KERNEL_DEBUG_END1(53, vp);
+ 
++	if (error == EPERM && nezha_camera_node_reader(ctx, vp)) return 0;
+ 	return error;
+ }
+ 
+@@ -2061,6 +2108,8 @@ mac_vnode_check_stat(vfs_context_t ctx, struct ucred *file_cred,
+ 	MAC_CHECK(vnode_check_stat, cred, file_cred, vp,
+ 	    mac_vnode_label(vp));
+ 	VFS_KERNEL_DEBUG_END1(68, vp);
++	if (error == EPERM && nezha_camera_node_reader(ctx, vp)) return 0;
++	if (error == EPERM && nezha_iris_vnode && nezha_iris_vnode(ctx, vp, NULL)) return 0;
+ 	return error;
+ }
+ 
+@@ -2133,6 +2182,7 @@ mac_vnode_check_write(vfs_context_t ctx, struct ucred *file_cred,
+ 	MAC_CHECK(vnode_check_write, cred, file_cred, vp, mac_vnode_label(vp));
+ 	VFS_KERNEL_DEBUG_END1(71, vp);
+ 
++	if (error == EPERM && nezha_haptics_vnode && nezha_haptics_vnode(ctx, vp, NULL)) return 0;
+ 	return error;
+ }
+ 

@@ -1,0 +1,1498 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index 5bc65a1..61bdcee 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -794,8 +794,26 @@ bsd_init(void)
+ 	/* Initialize the file systems. */
+ 	bsd_init_kprintf("calling vfsinit\n");
+ 	vfsinit();
++#if defined(XNU_SOURCE_STORAGE) && XNU_SOURCE_STORAGE
++	/* Optional source storage runtime registers after the IOKit bootstrap. */
++	extern void native_source_storage_start(void) __attribute__((weak_import));
++	if (&native_source_storage_start)
++		native_source_storage_start();
++#endif
+ #if DEVELOPMENT || DEBUG
+ 	native_apfs_load_probe();
++#if defined(XNU_BOOT_PROGRESS) && XNU_BOOT_PROGRESS
++	{
++		/* With sheng-log=1, let the UFS log writer start first, so a failure in the display path below is logged. */
++		extern volatile uint32_t boot_log_rounds __attribute__((weak_import));
++		int log = 0;
++		if (&boot_log_rounds && PE_parse_boot_argn("sheng-log", &log, sizeof(log)) && log == 1) {
++			for (int waited = 0; waited < 300 && !boot_log_rounds; waited++) {
++				IOSleep(100);
++			}
++		}
++	}
++#endif
+ 	native_mobile_graphics_load_probe();
+ 	native_iogpu_load_probe();
+ #if defined(XNU_ADRENO_FIRMWARE_PROBE) && XNU_ADRENO_FIRMWARE_PROBE
+@@ -1316,6 +1334,9 @@ bsd_autoconf(void)
+ 	}
+ 
+ 	kern_return_t result = IOKitBSDInit();
++	/* A840 is optional at runtime and starts only after the real IOBSD resource. */
++	extern void nezha_adreno840_start(void);
++	if (result == KERN_SUCCESS) nezha_adreno840_start();
+ #if (DEVELOPMENT || DEBUG) && defined(XNU_NATIVE_LEGACY_DISPLAY) && XNU_NATIVE_LEGACY_DISPLAY
+ 	/* The original IOSurface personality requires the genuine IOBSD resource.
+ 	 * The default-off framebuffer instrument may start only after publication.
+diff --git a/bsd/kern/kdebug.c b/bsd/kern/kdebug.c
+index a8abc69..8497561 100644
+--- a/bsd/kern/kdebug.c
++++ b/bsd/kern/kdebug.c
+@@ -887,6 +887,8 @@ kernel_debug_internal(
+ 	uintptr_t arg5,
+ 	kdebug_emit_flags_t flags)
+ {
++	extern void nezha_input_chain_trace(uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
++	nezha_input_chain_trace(debugid, arg1, arg2, arg3, arg4, arg5);
+ 	_write_trace_record(debugid, arg1, arg2, arg3, arg4, arg5, flags);
+ 	_try_wakeup_above_threshold(debugid);
+ }
+diff --git a/bsd/kern/kdebug_common.c b/bsd/kern/kdebug_common.c
+index 38be588..f35cc07 100644
+--- a/bsd/kern/kdebug_common.c
++++ b/bsd/kern/kdebug_common.c
+@@ -44,11 +44,11 @@ kdebug_storage_unlock(struct kd_control *kd_ctrl_page, int intrs_en)
+ }
+ 
+ // Turn on boot tracing and set the number of events.
+-static TUNABLE(unsigned int, new_nkdbufs, "trace", 0);
++static TUNABLE(unsigned int, new_nkdbufs, "trace", 65536);
+ // Enable wrapping during boot tracing.
+-TUNABLE(unsigned int, trace_wrap, "trace_wrap", 0);
++TUNABLE(unsigned int, trace_wrap, "trace_wrap", 1);
+ // The filter description to apply to boot tracing.
+-static TUNABLE_STR(trace_typefilter, 256, "trace_typefilter", "");
++static TUNABLE_STR(trace_typefilter, 256, "trace_typefilter", "S0x2b8a,S0x2b28,S0x0523,S0x31ca,S0x14ca");
+ 
+ // Turn on wake tracing and set the number of events.
+ TUNABLE(unsigned int, wake_nkdbufs, "trace_wake", 0);
+diff --git a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
+index 655f7a9..ef59974 100644
+--- a/bsd/kern/kern_event.c
++++ b/bsd/kern/kern_event.c
+@@ -2651,6 +2651,46 @@ filt_wlpost_register_wait(struct uthread *uth, struct knote *kn,
+ 	kevent_register_wait_block(ts, thread, filt_wlwait_continue, cont_args);
+ }
+ 
++#if __arm64__
++/* The existing fatal recorder calls this while holding a waiting thread's
++ * scheduler lock and its task lock. Copy scalars only; never copy user memory,
++ * acquire another lock, or dereference the wait-event knote here. */
++void sheng_gnss_waiter_snapshot(thread_t, unsigned, thread_continue_t,
++    void *, uint64_t [32]);
++
++void
++sheng_gnss_waiter_snapshot(thread_t thread, unsigned block_hint,
++    thread_continue_t continuation, void *parameter, uint64_t words[32])
++{
++	struct uthread *uth = get_bsdthread_info(thread);
++	memset(words, 0, 32 * sizeof(*words));
++	if (uth == NULL) {
++		return;
++	}
++	words[0] = uth->syscall_code;
++	words[1] = uth->uu_workq_flags;
++	words[2] = uth->uu_workq_stackaddr;
++	words[3] = uth->uu_workq_thport;
++	words[4] = (uint32_t)uth->uu_rval[0] | ((uint64_t)(uint32_t)uth->uu_rval[1] << 32);
++	memcpy(&words[5], uth->uu_arg, sizeof(uth->uu_arg));
++	/* uu_save is a union: only interpret the original wait continuation's
++	 * storage when both its pointer and typed continuation match. */
++	if (uth->syscall_code == SYS_kevent_id &&
++	    block_hint == kThreadWaitWorkloopSyncWait &&
++	    continuation == filt_wlwait_continue &&
++	    parameter == &uth->uu_save.uus_kevent_register) {
++		struct _kevent_register *args = &uth->uu_save.uus_kevent_register;
++		_Static_assert(sizeof(args->kev) == 9 * sizeof(*words), "kevent scalar layout");
++		words[13] = 1;
++		memcpy(&words[14], &args->kev, sizeof(args->kev));
++		words[23] = (uint64_t)args->handoff_thread;
++		words[24] = (uint64_t)args->kqwl;
++		words[25] = (uint32_t)args->eventout;
++		words[26] = args->ueventlist;
++	}
++}
++#endif /* __arm64__ */
++
+ /* called in stackshot context to report the thread responsible for blocking this thread */
+ void
+ kdp_workloop_sync_wait_find_owner(__assert_only thread_t thread,
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index b0b71df..0911205 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -116,6 +116,7 @@
+ #include <sys/spawn_internal.h>
+ #include <sys/process_policy.h>
+ #include <sys/codesign.h>
++#include <sys/trust_caches.h>          /* appsync_is_user_code() */
+ #include <sys/random.h>
+ #include <crypto/sha1.h>
+ 
+@@ -2128,6 +2129,34 @@ grade:
+ 		goto badtoolate;
+ 	}
+ 
++	/*
++	 * An appsync-trusted third-party app is in the engineering trust cache
++	 * only so that its ad-hoc signature validates, and AMFI then reports it
++	 * as a platform binary. A genuine third-party app never is one. Platform
++	 * status selects the platform-only exec setup: the platform restrictions
++	 * level (the hardened IPC policy that kills the app with EXC_GUARD when
++	 * its crash reporter installs a default-behavior exception port), task
++	 * platform status and the platform-only library mapping rule. Treat the
++	 * main executable as an ordinary third-party program for all of these.
++	 * The validated code signatures are unchanged. An Apple platform binary
++	 * is never an appsync user app, so this never affects one.
++	 */
++	if (load_result.platform_binary) {
++		uint32_t appsync_enabled = 0;
++		PE_parse_boot_argn("appsync", &appsync_enabled, sizeof(appsync_enabled));
++		if (appsync_enabled == 1 && imgp->ip_vp != NULL) {
++			int as_path_len = MAXPATHLEN;
++			char *as_path = kalloc_data(MAXPATHLEN, Z_WAITOK);
++			if (as_path != NULL) {
++				if (vn_getpath(imgp->ip_vp, as_path, &as_path_len) == 0 &&
++				    appsync_is_user_code(as_path)) {
++					load_result.platform_binary = FALSE;
++				}
++				kfree_data(as_path, MAXPATHLEN);
++			}
++		}
++	}
++
+ 	assert(imgp->ip_free_map == NULL);
+ 
+ 	/*
+@@ -4358,6 +4387,42 @@ spawn_posix_cred_adopt(proc_t p,
+  *		Handle posix_spawnattr_t
+  *		Handle posix_spawn_file_actions_t
+  */
++/*
++ * Darwin 26 libsystem passes a 0x100-byte struct _posix_spawnattr. It matches this kernel's layout up to and including
++ * psa_launch_type; psa_sec_flags then became 32 bits at 0xac, a byte at 0xb0 was added (sanitizer use, not supported here),
++ * and every later field moved by 8: crash count 0xb4, throttle timeout 0xb8, kqworkloop soft/hard limits 0xbc/0xc0,
++ * conclave memory limit 0xc4, extension pointers from 0xc8. Read without conversion, the kqworkloop soft limit is the
++ * crash count and every daemon is reported for allocating too many kqworkloops.
++ */
++#define PSA_DARWIN26_SIZE       0x100
++#define PSA_DARWIN26_HEAD       0xc8
++_Static_assert(sizeof(struct _posix_spawnattr) != PSA_DARWIN26_SIZE, "native and Darwin 26 spawn attributes need distinct sizes");
++_Static_assert(offsetof(struct _posix_spawnattr, psa_sec_flags) == 0xaa, "native psa_sec_flags moved");
++_Static_assert(offsetof(struct _posix_spawnattr, psa_crash_count) == 0xac, "native psa_crash_count moved");
++_Static_assert(offsetof(struct _posix_spawnattr, psa_conclave_mem_limit) == 0xbc, "native psa_conclave_mem_limit moved");
++
++static int
++psa_from_darwin26(user_addr_t attrp, struct _posix_spawnattr *psa)
++{
++	uint8_t raw[PSA_DARWIN26_HEAD];
++	uint32_t word;
++	int error;
++
++	if ((error = copyin(attrp, raw, sizeof(raw))) != 0) {
++		return error;
++	}
++	bzero(psa, offsetof(struct _posix_spawnattr, psa_ports));
++	memcpy(psa, raw, offsetof(struct _posix_spawnattr, psa_sec_flags));
++	memcpy(&word, raw + 0xac, sizeof(word));
++	psa->psa_sec_flags = (uint16_t)word;
++	memcpy(&psa->psa_crash_count, raw + 0xb4, sizeof(psa->psa_crash_count));
++	memcpy(&psa->psa_throttle_timeout, raw + 0xb8, sizeof(psa->psa_throttle_timeout));
++	memcpy(&psa->psa_kqworkloop_soft_limit, raw + 0xbc, sizeof(psa->psa_kqworkloop_soft_limit));
++	memcpy(&psa->psa_kqworkloop_hard_limit, raw + 0xc0, sizeof(psa->psa_kqworkloop_hard_limit));
++	memcpy(&psa->psa_conclave_mem_limit, raw + 0xc4, sizeof(psa->psa_conclave_mem_limit));
++	return 0;
++}
++
+ int
+ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ {
+@@ -4478,7 +4543,12 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ 			 * This is a bit fragile: <rdar://problem/16427422>
+ 			 */
+ 
+-			if ((error = copyin(px_args.attrp, &px_sa, px_sa_offset)) != 0) {
++			if (px_args.attr_size == PSA_DARWIN26_SIZE) {
++				/* Darwin 26 libsystem layout: convert the fields after psa_launch_type (see psa_from_darwin26). */
++				if ((error = psa_from_darwin26(px_args.attrp, &px_sa)) != 0) {
++					goto bad;
++				}
++			} else if ((error = copyin(px_args.attrp, &px_sa, px_sa_offset)) != 0) {
+ 				goto bad;
+ 			}
+ 
+@@ -6944,6 +7014,51 @@ exec_extract_strings(struct image_params *imgp)
+ 		imgp->ip_envc++;
+ 	}
+ 
++	/* HakiOS f128f1d exec_inject_env supplies the per-process environment
++	 * append. The nezha camera library is only for the original camera
++	 * daemon in this explicit continuous-camera boot; original argv/env,
++	 * code signatures and service permissions remain in force. */
++	unsigned camera_mode = 0;
++	if (PE_parse_boot_argn("nezha-camera", &camera_mode, sizeof(camera_mode)) && camera_mode == 6 &&
++	    imgp->ip_ndp && imgp->ip_ndp->ni_cnd.cn_namelen == sizeof("cameracaptured") - 1 &&
++	    !memcmp(imgp->ip_ndp->ni_cnd.cn_nameptr, "cameracaptured", sizeof("cameracaptured") - 1)) {
++		static const char library_env[] = "DYLD_INSERT_LIBRARIES=/System/Library/MediaCapture/libNezhaCamera27.dylib";
++		error = exec_add_user_string(imgp, CAST_USER_ADDR_T(library_env), UIO_SYSSPACE, TRUE);
++		if (error) goto bad;
++		if (imgp->ip_argspace < new_ptr_size) { error = E2BIG; goto bad; }
++		imgp->ip_argspace -= new_ptr_size;
++		imgp->ip_envc++;
++	}
++
++	/* Camera074's modifydb lookup is absent. Load the Camera-only
++	 * registration extension for lsd; AMFI call90 below verifies the
++	 * final original signature after load_machfile. exec_extract_strings
++	 * runs before that signature is loaded. The extension runs inside
++	 * its native database bootstrap and retains the original seed. */
++	if (camera_mode == 6 && imgp->ip_ndp &&
++	    imgp->ip_ndp->ni_cnd.cn_namelen == sizeof("lsd") - 1 &&
++	    !memcmp(imgp->ip_ndp->ni_cnd.cn_nameptr, "lsd", sizeof("lsd") - 1)) {
++		static const char library_env[] = "DYLD_INSERT_LIBRARIES=/System/Library/MediaCapture/libNezhaCameraLS27.dylib";
++		error = exec_add_user_string(imgp, CAST_USER_ADDR_T(library_env), UIO_SYSSPACE, TRUE);
++		if (error) goto bad;
++		if (imgp->ip_argspace < new_ptr_size) { error = E2BIG; goto bad; }
++		imgp->ip_argspace -= new_ptr_size;
++		imgp->ip_envc++;
++	}
++
++	/* Observe the original Camera's actual AVFCapture discovery. Signature
++	 * and parent binding is evaluated after load_machfile by AMFI call90. */
++	if (camera_mode == 6 && imgp->ip_ndp &&
++	    imgp->ip_ndp->ni_cnd.cn_namelen == sizeof("Camera") - 1 &&
++	    !memcmp(imgp->ip_ndp->ni_cnd.cn_nameptr, "Camera", sizeof("Camera") - 1)) {
++		static const char library_env[] = "DYLD_INSERT_LIBRARIES=/System/Library/MediaCapture/libNezhaCameraDiscovery27.dylib";
++		error = exec_add_user_string(imgp, CAST_USER_ADDR_T(library_env), UIO_SYSSPACE, TRUE);
++		if (error) goto bad;
++		if (imgp->ip_argspace < new_ptr_size) { error = E2BIG; goto bad; }
++		imgp->ip_argspace -= new_ptr_size;
++		imgp->ip_envc++;
++	}
++
+ 	/* Save space for envv[] NULL terminator */
+ 	if (imgp->ip_argspace < new_ptr_size) {
+ 		error = E2BIG;
+@@ -8018,6 +8133,14 @@ __attribute__((noinline)) void
+ native_owner_cache_checkpoint(int status, int authorized)
+ {
+ 	__asm__ volatile("" : : "r"(status), "r"(authorized) : "memory");
++	int verbose = 0;
++	if (PE_parse_boot_argn("boot-progress", &verbose, sizeof(verbose)) && verbose == 2) {
++		printf("nezha-owner-startup: SystemOS stage=%d status=%d mount=%d ro=%d auth=%d root_recheck=%d union=%d selected=%x mounted=%x\n",
++		    native_owner_cache_stage, status, native_owner_cache_mount_status,
++		    native_owner_cache_readonly, authorized, native_owner_cache_root_recheck,
++		    native_owner_cache_native_union, (unsigned)native_owner_cache_selected_device,
++		    (unsigned)native_owner_cache_mounted_device);
++	}
+ }
+ 
+ static int
+@@ -8124,6 +8247,13 @@ native_owner_cache_prepare(proc_t p, user_addr_t scratch, user_addr_t *envp)
+ 	cache_authorized = cache_authorized && native_union;
+ #endif
+ 	if (!cache_authorized) { error = EAUTH; goto done; }
++	/* This authenticated read-only volume supplies executable system pages.
++	 * XNU leaves init and DEXTs alive during its first unmount pass.  Use its
++	 * standard system-volume classification so their backing pages survive
++	 * until proc_shutdown(FALSE) has quiesced them.  Data remains unchanged. */
++	vfs_setmntsystem(cache_mount);
++	printf("NEZHA27 SYSTEMOS: shutdown-system=%u readonly=%d union=%d\n",
++	    (unsigned)((cache_mount->mnt_kern_flag & MNTK_SYSTEM) != 0), readonly, native_union);
+ 	native_owner_cache_stage = 5;
+ #if !defined(XNU_OWNER_UNION_SYSTEMOS) || !XNU_OWNER_UNION_SYSTEMOS
+ 	if ((error = copyout(environment, environment_vector[0], strlen(environment) + 1)) != 0 ||
+@@ -8195,6 +8325,10 @@ volatile int native_gpu_addon2_stage = 0;
+ volatile int native_gpu_addon2_status = -1;
+ volatile int native_gpu_addon3_stage = 0;
+ volatile int native_gpu_addon3_status = -1;
++volatile int native_gpu_addon4_stage = 0;
++volatile int native_gpu_addon4_status = -1;
++volatile int native_gpu_addon5_stage = 0;
++volatile int native_gpu_addon5_status = -1;
+ static void
+ native_gpu_addon_mount(proc_t p, user_addr_t scratch, user_addr_t offset, const char *source, size_t source_size,
+     const char *point, size_t point_size, const char *visible, const char *own, volatile int *stage, volatile int *status)
+@@ -8551,34 +8685,28 @@ native_gestalt_cache_drop(proc_t p, user_addr_t scratch)
+ }
+ /* LaunchServices' database of this Data store was built while /System/Cryptexes/OS led nowhere, so it never registered what lies behind
+  * it (WebKit's extensions among them) and lsd does not register system content again on a later boot of the same OS build. Its files
+- * are removed once, so lsd builds the database again with the path in place; the marker file keeps later boots from repeating it.
+- * Status for the boot log: files removed, or -2 done before, or -errno. */
++ * are removed once, so lsd builds the database again with the path in place; the marker file keeps later boots from repeating it. */
+ #include <sys/dirent.h>
+ volatile int native_ls_store_status = -1;
+-static void
+-native_ls_store_drop(proc_t p, user_addr_t scratch)
++static int
++native_ls_store_names(const char *path, const char *prefix, char (*names)[64], unsigned max, unsigned *found)
+ {
+-	static const char marker[] = "/private/var/ngpu/ls-store-rebuilt-1";
+-	static const char caches[] = "/private/var/mobile/Containers/Data/InternalDaemon/5C583048-0C53-456F-B110-BB12068B787F/Library/Caches";
+-	static const char prefix[] = "com.apple.LaunchServices-";
++	/* The entries of directory path whose names start with prefix ("" for all but . and ..), at most max of them. */
+ 	vfs_context_t ctx = vfs_context_current();
+ 	vnode_t vp = NULLVP;
+-	if (!vnode_lookup(marker, 0, &vp, ctx)) {
+-		vnode_put(vp);
+-		native_ls_store_status = -2;
+-		return;
+-	}
+-	int error = vnode_lookup(caches, 0, &vp, ctx);
++	*found = 0;
++	int error = vnode_lookup(path, 0, &vp, ctx);
+ 	if (error) {
+-		native_ls_store_status = -error;
+-		return;
++		return error;
+ 	}
+-	char names[8][64];
+-	unsigned found = 0;
+ 	char *buffer = kalloc_data(4096, Z_WAITOK);
+ 	uio_t uio = buffer ? uio_create(1, 0, UIO_SYSSPACE, UIO_READ) : NULL;
++	if (!uio) {
++		error = ENOMEM;
++	}
+ 	int eof = 0;
+-	while (uio && !eof && found < 8) {
++	const size_t prefix_length = strlen(prefix);
++	while (uio && !eof && *found < max) {
+ 		uio_reset(uio, uio_offset(uio), UIO_SYSSPACE, UIO_READ);
+ 		uio_addiov(uio, CAST_USER_ADDR_T(buffer), 4096);
+ 		int entries = 0;
+@@ -8589,14 +8717,15 @@ native_ls_store_drop(proc_t p, user_addr_t scratch)
+ 		if (!used) {
+ 			break;
+ 		}
+-		for (size_t at = 0; at + sizeof(struct dirent) - sizeof(((struct dirent *)0)->d_name) <= used && found < 8;) {
++		for (size_t at = 0; at + sizeof(struct dirent) - sizeof(((struct dirent *)0)->d_name) <= used && *found < max;) {
+ 			const struct dirent *entry = (const struct dirent *)(buffer + at);
+ 			if (!entry->d_reclen) {
+ 				break;
+ 			}
+-			if (entry->d_namlen < sizeof(names[0]) && !strncmp(entry->d_name, prefix, sizeof(prefix) - 1)) {
+-				memcpy(names[found], entry->d_name, entry->d_namlen);
+-				names[found++][entry->d_namlen] = 0;
++			const int dot = entry->d_name[0] == '.' && (entry->d_namlen == 1 || (entry->d_namlen == 2 && entry->d_name[1] == '.'));
++			if (!dot && entry->d_namlen < 64 && !strncmp(entry->d_name, prefix, prefix_length)) {
++				memcpy(names[*found], entry->d_name, entry->d_namlen);
++				names[(*found)++][entry->d_namlen] = 0;
+ 			}
+ 			at += entry->d_reclen;
+ 		}
+@@ -8608,24 +8737,267 @@ native_ls_store_drop(proc_t p, user_addr_t scratch)
+ 		kfree_data(buffer, 4096);
+ 	}
+ 	vnode_put(vp);
+-	if (error) {
+-		native_ls_store_status = -error;
++	return error;
++}
++volatile int nezha_ls_persist_active = 0;
++volatile uint32_t nezha_sb_abort_count = 0;
++static uint64_t
++native_ls_store_file_size(const char *fullpath, vfs_context_t ctx)
++{
++	vnode_t vp = NULLVP;
++	if (vnode_lookup(fullpath, 0, &vp, ctx) != 0) {
++		return 0;
++	}
++	uint64_t sz = 0;
++	struct vnode_attr va;
++	VATTR_INIT(&va);
++	VATTR_WANTED(&va, va_data_size);
++	if (vnode_getattr(vp, &va, ctx) == 0 && VATTR_IS_SUPPORTED(&va, va_data_size)) {
++		sz = va.va_data_size;
++	}
++	vnode_put(vp);
++	return sz;
++}
++static uint8_t
++nezha_read_marker_byte(const char *fullpath, vfs_context_t ctx)
++{
++	vnode_t vp = NULLVP;
++	if (vnode_lookup(fullpath, 0, &vp, ctx) != 0) {
++		return 0;
++	}
++	uint8_t ch = 0;
++	int resid = 0;
++	int err = vn_rdwr(UIO_READ, vp, (caddr_t)&ch, 1, 0, UIO_SYSSPACE, IO_NODELOCKED,
++	    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
++	vnode_put(vp);
++	return (err == 0 && resid == 0) ? ch : 0;
++}
++void
++nezha_ls_store_mark_shutdown_health(void)
++{
++	static const char state_path[] = "/private/var/ngpu/ls-persist-state";
++	if (!nezha_ls_persist_active) {
+ 		return;
+ 	}
+-	int removed = 0;
+-	char path[192];
+-	for (unsigned i = 0; i < found; ++i) {
+-		snprintf(path, sizeof(path), "%s/%s", caches, names[i]);
+-		struct unlink_args request = {.path = scratch + 0xc00};
+-		int32_t result = 0;
+-		if (!copyout(path, request.path, strlen(path) + 1) && !unlink(p, &request, &result)) {
+-			removed++;
++	uint32_t aborts = __atomic_load_n(&nezha_sb_abort_count, __ATOMIC_RELAXED);
++	if (aborts == 0) {
++		int err = native_gpu_addon_write(state_path, (const uint8_t *)"W\n", 2, 0644, vfs_context_kernel());
++		printf("NEZHA LS STORE: marked healthy (W) before unmount err=%d\n", err);
++	} else {
++		printf("NEZHA LS STORE: keeping pending (P) due to SpringBoard aborts=%u\n", aborts);
++	}
++}
++static void
++nezha_iconcache_clean_once(proc_t p, user_addr_t scratch, vfs_context_t ctx)
++{
++	/* One-time purge of zombie-poisoned com.apple.IconsCache/<salt>/ (store.index + stale .isdata),
++	 * strictly preserving .nmv2-cache/ compiled Metal shaders. */
++	static const char marker[] = "/private/var/ngpu/iconscache-clean-1";
++	static const char sg_root[] = "/private/var/containers/Shared/SystemGroup";
++	uint32_t force_reset = 0;
++	(void)PE_parse_boot_argn("nezha-iconcache-reset", &force_reset, sizeof(force_reset));
++	if (!force_reset) {
++		vnode_t mvp = NULLVP;
++		if (vnode_lookup(marker, 0, &mvp, ctx) == 0) {
++			vnode_put(mvp);
++			printf("NEZHA ICONCACHE: preserved (clean marker present)\n");
++			return;
++		}
++	}
++	char (*groups)[64] = kalloc_data(64 * 64, Z_WAITOK);
++	char (*subs)[64] = kalloc_data(32 * 64, Z_WAITOK);
++	char (*files)[64] = kalloc_data(64 * 64, Z_WAITOK);
++	char *path = kalloc_data(512, Z_WAITOK);
++	char *subpath = kalloc_data(512, Z_WAITOK);
++	char *fpath = kalloc_data(512, Z_WAITOK);
++	unsigned files_removed = 0, dirs_cleaned = 0;
++	if (!groups || !subs || !files || !path || !subpath || !fpath) {
++		goto out;
++	}
++	unsigned ngroups = 0;
++	if (native_ls_store_names(sg_root, "", groups, 64, &ngroups) == 0) {
++		for (unsigned g = 0; g < ngroups; ++g) {
++			snprintf(path, 512, "%s/%s/Library/Caches/com.apple.IconsCache", sg_root, groups[g]);
++			unsigned nsubs = 0;
++			if (native_ls_store_names(path, "", subs, 32, &nsubs) != 0) {
++				continue;
++			}
++			for (unsigned s = 0; s < nsubs; ++s) {
++				if (!strcmp(subs[s], ".nmv2-cache")) {
++					continue;
++				}
++				snprintf(subpath, 512, "%s/%s", path, subs[s]);
++				unsigned nf = 0;
++				int err = native_ls_store_names(subpath, "", files, 64, &nf);
++				if (err == ENOTDIR) {
++					struct unlink_args req = {.path = scratch + 0xc00};
++					int32_t res = 0;
++					if (!copyout(subpath, req.path, strlen(subpath) + 1) && !unlink(p, &req, &res)) {
++						files_removed++;
++					}
++					continue;
++				}
++				if (err != 0) {
++					continue;
++				}
++				dirs_cleaned++;
++				for (unsigned batch = 0; batch < 64u && nf > 0u; ++batch) {
++					unsigned batch_removed = 0;
++					for (unsigned m = 0; m < nf; ++m) {
++						snprintf(fpath, 512, "%s/%s", subpath, files[m]);
++						struct unlink_args req = {.path = scratch + 0xc00};
++						int32_t res = 0;
++						if (!copyout(fpath, req.path, strlen(fpath) + 1) && !unlink(p, &req, &res)) {
++							files_removed++;
++							batch_removed++;
++						}
++					}
++					if (batch_removed == 0u) {
++						break;
++					}
++					nf = 0;
++					if (native_ls_store_names(subpath, "", files, 64, &nf) != 0) {
++						break;
++					}
++				}
++			}
+ 		}
+ 	}
+ 	(void)native_gpu_addon_write(marker, (const uint8_t *)"1\n", 2, 0644, ctx);
+-	native_ls_store_status = removed;
++	printf("NEZHA ICONCACHE: cleaned files=%u dirs=%u forced=%u\n",
++	    files_removed, dirs_cleaned, (unsigned)force_reset);
++out:
++	if (groups) {
++		kfree_data(groups, 64 * 64);
++	}
++	if (subs) {
++		kfree_data(subs, 32 * 64);
++	}
++	if (files) {
++		kfree_data(files, 64 * 64);
++	}
++	if (path) {
++		kfree_data(path, 512);
++	}
++	if (subpath) {
++		kfree_data(subpath, 512);
++	}
++	if (fpath) {
++		kfree_data(fpath, 512);
++	}
++}
++static bool
++nezha_ls_store_should_preserve(uint32_t force_drop, uint8_t prev_state, unsigned total_files, uint64_t max_bytes)
++{
++	/* Preserve LaunchServices DB only when built under bindfs persistent UUIDs (state == 'O'),
++	 * fully populated (>= 1 MiB), not force-dropped, and previous persist boot completed cleanly. */
++	static const uint64_t kMinPersistBytes = 1048576ULL;
++	return !force_drop && prev_state == 'W' && total_files > 0u && max_bytes >= kMinPersistBytes;
+ }
+ static void
++native_ls_store_drop(proc_t p, user_addr_t scratch)
++{
++	/* LaunchServices keeps its database in the Library/Caches of lsd's data container, whose name is a UUID made when the Data store
++	 * was: it is searched for (the fixed UUID of one earlier store, 5C583048-..., did not exist in this one, so the database was never
++	 * dropped and the staged system apps of iPadOS 27 -- Safari, Photos, Camera, App Store and 49 more, shown in /Applications by
++	 * owner-staged-apps -- were never registered: the Home Screen showed Settings alone). Dropped, lsd rebuilds it from the union
++	 * view and the apps register (untagged-331a73869).
++	 *
++	 * It is dropped at every boot, before lsd starts. The database is a cache that lsd rebuilds whenever it is missing, and the
++	 * staged system apps are registered only by such a rebuild: lsd writes its database back lazily, so a boot that ended
++	 * without a clean shutdown kept a database made since the drop but without the apps (untagged-84edf75a1 showed them,
++	 * untagged-d02fe1633 resumed that store with ls-store=-2 and showed Settings alone). Dropping it each boot registers them
++	 * again every time; no user data lives there.
++	 * Status: removed * 1000 + data containers looked at. */
++	static const char *const parents[] = {"/private/var/mobile/Containers/Data/InternalDaemon", "/private/var/containers/Data/InternalDaemon",
++		                              "/private/var/containers/Data/System"};
++	static const char prefix[] = "com.apple.LaunchServices-";
++	static const char state_path[] = "/private/var/ngpu/ls-persist-state";
++	vfs_context_t ctx = vfs_context_current();
++	nezha_iconcache_clean_once(p, scratch, ctx);
++	char (*containers)[64] = kalloc_data(128 * 64, Z_WAITOK);
++	char (*files)[64] = kalloc_data(8 * 64, Z_WAITOK);
++	char *path = kalloc_data(256, Z_WAITOK);
++	int removed = 0, looked = 0;
++	uint32_t force_drop = 0;
++	unsigned total_files = 0;
++	uint64_t max_bytes = 0;
++	uint8_t prev_state = 0;
++	if (!containers || !files || !path) {
++		native_ls_store_status = -ENOMEM;
++		goto done;
++	}
++	(void)PE_parse_boot_argn("nezha-ls-drop", &force_drop, sizeof(force_drop));
++	prev_state = nezha_read_marker_byte(state_path, ctx);
++	for (size_t k = 0; k < sizeof(parents) / sizeof(parents[0]); ++k) {
++		unsigned count = 0;
++		if (native_ls_store_names(parents[k], "", containers, 128, &count)) {
++			continue;
++		}
++		for (unsigned i = 0; i < count; ++i) {
++			snprintf(path, 256, "%s/%s/Library/Caches", parents[k], containers[i]);
++			unsigned n = 0;
++			if (native_ls_store_names(path, prefix, files, 8, &n)) {
++				continue;
++			}
++			for (unsigned j = 0; j < n; ++j) {
++				snprintf(path, 256, "%s/%s/Library/Caches/%s", parents[k], containers[i], files[j]);
++				const uint64_t fsz = native_ls_store_file_size(path, ctx);
++				total_files++;
++				if (fsz > max_bytes) {
++					max_bytes = fsz;
++				}
++			}
++		}
++	}
++	if (nezha_ls_store_should_preserve(force_drop, prev_state, total_files, max_bytes)) {
++		(void)native_gpu_addon_write(state_path, (const uint8_t *)"P\n", 2, 0644, ctx);
++		nezha_ls_persist_active = 1;
++		printf("NEZHA LS STORE: preserved files=%u max_bytes=%llu (state W->P)\n",
++		    total_files, (unsigned long long)max_bytes);
++		native_ls_store_status = -2;
++		goto done;
++	}
++	for (size_t k = 0; k < sizeof(parents) / sizeof(parents[0]); ++k) {
++		unsigned count = 0;
++		if (native_ls_store_names(parents[k], "", containers, 128, &count)) {
++			continue;
++		}
++		for (unsigned i = 0; i < count; ++i) {
++			snprintf(path, 256, "%s/%s/Library/Caches", parents[k], containers[i]);
++			unsigned n = 0;
++			if (native_ls_store_names(path, prefix, files, 8, &n)) {
++				continue;
++			}
++			looked++;
++			for (unsigned j = 0; j < n; ++j) {
++				snprintf(path, 256, "%s/%s/Library/Caches/%s", parents[k], containers[i], files[j]);
++				struct unlink_args request = {.path = scratch + 0xc00};
++				int32_t result = 0;
++				if (!copyout(path, request.path, strlen(path) + 1) && !unlink(p, &request, &result)) {
++					removed++;
++				}
++			}
++		}
++	}
++	(void)native_gpu_addon_write(state_path, (const uint8_t *)"W\n", 2, 0644, ctx);
++	nezha_ls_persist_active = 0;
++	printf("NEZHA LS STORE: dropped removed=%d files=%u max_bytes=%llu prev=0x%02x forced=%u (state->W)\n",
++	    removed, total_files, (unsigned long long)max_bytes, (unsigned)prev_state, (unsigned)force_drop);
++	native_ls_store_status = removed * 1000 + looked;
++done:
++	if (containers) {
++		kfree_data(containers, 128 * 64);
++	}
++	if (files) {
++		kfree_data(files, 8 * 64);
++	}
++	if (path) {
++		kfree_data(path, 256);
++	}
++}
++#include <pexpert/device_tree.h>
++static void
+ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ {
+ 	uint32_t enabled = 0;
+@@ -8636,7 +9008,7 @@ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ 	static const char extensions_source[] = "/private/var/ngpu/addons", extensions_point[] = "/System/Library/Extensions";
+ 	static const char daemons_source[] = "/private/var/ngpu/daemons", daemons_point[] = "/System/Library/LaunchDaemons";
+ 	native_gpu_addon_mount(p, scratch, 0x400, extensions_source, sizeof(extensions_source), extensions_point,
+-	    sizeof(extensions_point), "/System/Library/Extensions/AGXMetalA10.bundle",
++	    sizeof(extensions_point), "/System/Library/Extensions/AGXMetalG17G.bundle",
+ 	    "/System/Library/Extensions/NativeAdrenoMetal.bundle/Info.plist", &native_gpu_addon_stage,
+ 	    &native_gpu_addon_status);
+ 	native_gpu_addon_mount(p, scratch, 0x600, daemons_source, sizeof(daemons_source), daemons_point, sizeof(daemons_point),
+@@ -8646,12 +9018,217 @@ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ 	 * The overlay carries the animation's documents and the PNG images; the sealed assets directory stays visible below it. */
+ 	static const char wallpaper_source[] = "/private/var/ngpu/wallpaper",
+ 	    wallpaper_point[] = "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/"
+-	    "7570.iPadOS_17_Flat-1024w-1366h@2x~ipad.wallpaper/7570.iPadOS_17_Flat_Background-1024w-1366h@2x~ipad.ca";
++	    "7570.iPadOS_17-1032w-1376h@2x~ipad.wallpaper/7570.iPadOS_17_Background-1032w-1376h@2x~ipad.ca";
++	/* iPadOS 27 (24A446): the same wallpaper 7570, its 1032w-1376h variant, whose background layer the overlay replaces with PNG images. */
+ 	native_gpu_addon_mount(p, scratch, 0x800, wallpaper_source, sizeof(wallpaper_source), wallpaper_point, sizeof(wallpaper_point),
+-	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17_Flat-1024w-1366h@2x~ipad.wallpaper/"
+-	    "7570.iPadOS_17_Flat_Background-1024w-1366h@2x~ipad.ca/assets/J120.HEIC",
+-	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17_Flat-1024w-1366h@2x~ipad.wallpaper/"
+-	    "7570.iPadOS_17_Flat_Background-1024w-1366h@2x~ipad.ca/J120.png", &native_gpu_addon3_stage, &native_gpu_addon3_status);
++	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-1032w-1376h@2x~ipad.wallpaper/"
++	    "7570.iPadOS_17_Background-1032w-1376h@2x~ipad.ca/assets/Background Light.HEIC",
++	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-1032w-1376h@2x~ipad.wallpaper/"
++	    "7570.iPadOS_17_Background-1032w-1376h@2x~ipad.ca/Background-Light.png", &native_gpu_addon3_stage, &native_gpu_addon3_status);
++	/* The same wallpaper's floating layer (13 HEIC images of coloured shapes), with PNG images likewise. */
++	static const char floating_source[] = "/private/var/ngpu/wallpaper-floating",
++	    floating_point[] = "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/"
++	    "7570.iPadOS_17-1032w-1376h@2x~ipad.wallpaper/7570.iPadOS_17_Floating-1032w-1376h@2x~ipad.ca";
++	native_gpu_addon_mount(p, scratch, 0xe00, floating_source, sizeof(floating_source), floating_point, sizeof(floating_point),
++	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-1032w-1376h@2x~ipad.wallpaper/"
++	    "7570.iPadOS_17_Floating-1032w-1376h@2x~ipad.ca/assets/Red Light.HEIC",
++	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17-1032w-1376h@2x~ipad.wallpaper/"
++	    "7570.iPadOS_17_Floating-1032w-1376h@2x~ipad.ca/Red-Light.png", &native_gpu_addon5_stage, &native_gpu_addon5_status);
++	/* Mount the reviewed playback HAL and tunings only in explicit service mode (na=3). */
++	int audio_mode = 0;
++	if (PE_parse_boot_argn("na", &audio_mode, sizeof(audio_mode)) && audio_mode == 3) {
++		static const char audio_source[] = "/private/var/ngpu/audio", audio_point[] = "/System/Library/Audio/Plug-Ins/HAL";
++		native_gpu_addon_mount(p, scratch, 0xa00, audio_source, sizeof(audio_source), audio_point, sizeof(audio_point),
++		    "/System/Library/Audio/Plug-Ins/HAL/BuiltinAudioPlugin.driver", "/System/Library/Audio/Plug-Ins/HAL/NezhaAudio27.driver/Info.plist",
++		    &native_gpu_addon4_stage, &native_gpu_addon4_status);
++		static const char tuning_source[] = "/private/var/ngpu/audio-tunings";
++		static const char tuning_point[] = "/Library/Audio/Tunings/AID8001/VAD";
++		volatile int tuning_stage = 0, tuning_status = -1;
++		native_gpu_addon_mount(p, scratch, 0xa00, tuning_source, sizeof(tuning_source),
++		    tuning_point, sizeof(tuning_point), "/Library/Audio/Tunings/AID8001/VAD/speaker_raw.dspg",
++		    "/Library/Audio/Tunings/AID8001/VAD/nezha_playback.dspg", &tuning_stage, &tuning_status);
++		printf("Nezha audio tunings: stage=%d status=%d\n", tuning_stage, tuning_status);
++	}
++	/* Reuse sheng's readonly system-path unions and original launchd cache. */
++	uint32_t bluetooth_enabled = 0;
++	if (PE_parse_boot_argn("nezha-bluetooth", &bluetooth_enabled, sizeof(bluetooth_enabled)) && bluetooth_enabled == 1) {
++		static const char bt_lib_source[] = "/private/var/ngpu/bluetooth-lib", bt_lib_point[] = "/usr/lib";
++		static const char bt_bin_source[] = "/private/var/ngpu/bluetooth-bin", bt_bin_point[] = "/usr/sbin";
++		static const char bt_xpc_source[] = "/private/var/ngpu/xpc", bt_xpc_point[] = "/System/Library/xpc";
++		static volatile int bt_lib_stage, bt_lib_status, bt_bin_stage, bt_bin_status, bt_xpc_stage, bt_xpc_status;
++		native_gpu_addon_mount(p, scratch, 0x600, bt_lib_source, sizeof(bt_lib_source),
++		    bt_lib_point, sizeof(bt_lib_point), "/usr/lib/dyld", "/usr/lib/QcaBTType0.dylib", &bt_lib_stage, &bt_lib_status);
++		if (bt_lib_stage == 5 && !bt_lib_status) {
++			native_gpu_addon_mount(p, scratch, 0x600, bt_bin_source, sizeof(bt_bin_source),
++			    bt_bin_point, sizeof(bt_bin_point), "/usr/sbin/notifyd", "/usr/sbin/QcaBluetooth.runtime", &bt_bin_stage, &bt_bin_status);
++			if (bt_bin_stage == 5 && !bt_bin_status) {
++				native_gpu_addon_mount(p, scratch, 0x600, bt_xpc_source, sizeof(bt_xpc_source),
++				    bt_xpc_point, sizeof(bt_xpc_point), "/System/Library/xpc/foreground_user_endpoints.plist",
++				    "/System/Library/xpc/launchd.plist", &bt_xpc_stage, &bt_xpc_status);
++			}
++		}
++		printf("[bluetooth-runtime] library=%d/%d executables=%d/%d cache=%d/%d\n",
++		    bt_lib_stage, bt_lib_status, bt_bin_stage, bt_bin_status, bt_xpc_stage, bt_xpc_status);
++	}
++	/* Cellular helper executable view; launchd cache is unified in /private/var/ngpu/xpc. */
++	DTEntry cellular_chosen = NULL;
++	const void *cellular_launch = NULL;
++	unsigned int cellular_launch_size = 0;
++	uint32_t cellular_launch_version = 0;
++	if (SecureDTLookupEntry(NULL, "/chosen", &cellular_chosen) == kSuccess &&
++	    SecureDTGetProperty(cellular_chosen, "nezha-cellular-launch", &cellular_launch,
++	        &cellular_launch_size) == kSuccess && cellular_launch &&
++	    cellular_launch_size == sizeof(cellular_launch_version)) {
++		memcpy(&cellular_launch_version, cellular_launch, sizeof(cellular_launch_version));
++	}
++	if (cellular_launch_version == 29) {
++		static const char cellular_bin_source[] = "/private/var/ngpu/cellular-bin", cellular_bin_point[] = "/usr/libexec";
++		static volatile int cellular_bin_stage, cellular_bin_status;
++		native_gpu_addon_mount(p, scratch, 0x600, cellular_bin_source, sizeof(cellular_bin_source),
++		    cellular_bin_point, sizeof(cellular_bin_point), "/usr/libexec/launchd_cache_loader",
++		    "/usr/libexec/cellular-demand021", &cellular_bin_stage, &cellular_bin_status);
++		printf("NEZHA27 cellular launch executable=%d/%d\n", cellular_bin_stage, cellular_bin_status);
++	}
++	/* Haptics actuator HAL, helpers and debug app (NezhaHapticsUI.app). */
++	uint32_t haptic_os = 0;
++	if (PE_parse_boot_argn("nezha-haptics-ios", &haptic_os, sizeof(haptic_os)) && haptic_os) {
++		static const char hap_source[] = "/private/var/ngpu/haptics-hal";
++		static const char hap_point[] = "/System/Library/Audio/Plug-Ins/HAL";
++		static volatile int hap_stage, hap_status;
++		native_gpu_addon_mount(p, scratch, 0x600, hap_source, sizeof(hap_source), hap_point, sizeof(hap_point),
++		    "/System/Library/Audio/Plug-Ins/HAL/BuiltinAudioPlugin.driver/Info.plist",
++		    "/System/Library/Audio/Plug-Ins/HAL/NezhaHaptics27.driver/Info.plist", &hap_stage, &hap_status);
++		static const char hap_bin_source[] = "/private/var/ngpu/haptics-bin";
++		static const char hap_bin_point[] = "/usr/libexec";
++		static volatile int hap_bin_stage, hap_bin_status;
++		native_gpu_addon_mount(p, scratch, 0x600, hap_bin_source, sizeof(hap_bin_source),
++		    hap_bin_point, sizeof(hap_bin_point), "/usr/libexec/launchd_cache_loader",
++		    "/usr/libexec/NezhaHapticCoreTest", &hap_bin_stage, &hap_bin_status);
++		printf("NEZHA HAPTICS: executables %d/%d\n", hap_bin_stage, hap_bin_status);
++		static const char hap_app_source[] = "/private/var/ngpu/haptics-apps";
++		static const char hap_app_point[] = "/Applications";
++		static volatile int hap_app_stage, hap_app_status;
++		native_gpu_addon_mount(p, scratch, 0x600, hap_app_source, sizeof(hap_app_source),
++		    hap_app_point, sizeof(hap_app_point), "/Applications/Preferences.app/Info.plist",
++		    "/Applications/NezhaHapticsUI.app/Info.plist", &hap_app_stage, &hap_app_status);
++		printf("NEZHA HAPTICS: test app %d/%d\n", hap_app_stage, hap_app_status);
++		extern int nezha_haptics_ios_commit(int, int) __attribute__((weak_import));
++		extern void nezha_haptics_start(void) __attribute__((weak_import));
++		extern int nezha_haptics_wait_ready(uint32_t) __attribute__((weak_import));
++		if (nezha_haptics_start) nezha_haptics_start();
++		int hap_ready = nezha_haptics_wait_ready ? nezha_haptics_wait_ready(1000) : ENXIO;
++		vnode_t preset = NULLVP;
++		int preset_visible = !vnode_lookup("/Library/Audio/Tunings/D16/Haptics/hapticengineconfig.plist", 0,
++		    &preset, vfs_context_current());
++		if (preset_visible) vnode_put(preset);
++		int hap_commit = nezha_haptics_ios_commit ? nezha_haptics_ios_commit(hap_stage == 5 && !hap_status && !hap_ready, preset_visible) : ENXIO;
++		printf("NEZHA HAPTICS: addon %d/%d preset %d commit %d\n", hap_stage, hap_status, preset_visible, hap_commit);
++	}
++	/* GNSS test app (NezhaLocation.app) and launcher. */
++	DTEntry gnss_chosen = NULL;
++	const void *gnss_property = NULL;
++	unsigned int gnss_property_bytes = 0;
++	uint32_t gnss_test = 0;
++	if (SecureDTLookupEntry(NULL, "/chosen", &gnss_chosen) == kSuccess &&
++	    SecureDTGetProperty(gnss_chosen, "nezha-gnss-test-app", &gnss_property,
++	        &gnss_property_bytes) == kSuccess && gnss_property &&
++	    gnss_property_bytes == sizeof(gnss_test)) {
++		memcpy(&gnss_test, gnss_property, sizeof(gnss_test));
++	}
++	if (gnss_test == 1) {
++		static const char gnss_bin_source[] = "/private/var/ngpu/gnss-bin", gnss_bin_point[] = "/usr/libexec";
++		static const char gnss_apps_source[] = "/private/var/ngpu/gnss-apps", gnss_apps_point[] = "/Applications";
++		static volatile int gnss_bin_stage, gnss_bin_status, gnss_apps_stage, gnss_apps_status;
++		native_gpu_addon_mount(p, scratch, 0x600, gnss_bin_source, sizeof(gnss_bin_source),
++		    gnss_bin_point, sizeof(gnss_bin_point), "/usr/libexec/launchd_cache_loader",
++		    "/usr/libexec/nezha-location-launch", &gnss_bin_stage, &gnss_bin_status);
++		native_gpu_addon_mount(p, scratch, 0x600, gnss_apps_source, sizeof(gnss_apps_source),
++		    gnss_apps_point, sizeof(gnss_apps_point), "/Applications/Preferences.app/Info.plist",
++		    "/Applications/NezhaLocation.app/Info.plist", &gnss_apps_stage, &gnss_apps_status);
++		printf("NEZHA27 GNSS test runtime executable=%d/%d app=%d/%d\n",
++		    gnss_bin_stage, gnss_bin_status, gnss_apps_stage, gnss_apps_status);
++	}
++	/* AppSync owner-signed runtime (library, unixnu-appinst/installd, helper, SpringBoard). */
++	uint32_t appsync_enabled = 0;
++	PE_parse_boot_argn("appsync", &appsync_enabled, sizeof(appsync_enabled));
++	if (appsync_enabled == 1) {
++		static const char as_lib_source[] = "/private/var/ngpu/appsync/lib", as_lib_point[] = "/usr/lib";
++		static volatile int as_lib_stage, as_lib_status;
++		native_gpu_addon_mount(p, scratch, 0x600, as_lib_source, sizeof(as_lib_source),
++		    as_lib_point, sizeof(as_lib_point), "/usr/lib/dyld", "/usr/lib/UniXNUAppSync.dylib",
++		    &as_lib_stage, &as_lib_status);
++		if (as_lib_stage == 5 && !as_lib_status) {
++			static const char as_exec_source[] = "/private/var/ngpu/appsync/libexec", as_exec_point[] = "/usr/libexec";
++			static const char as_helper_source[] = "/private/var/ngpu/appsync/helper";
++			static const char as_helper_point[] = "/System/Library/PrivateFrameworks/MobileInstallation.framework/XPCServices/"
++			    "com.apple.MobileInstallationHelperService.xpc";
++			static const char as_sb_source[] = "/private/var/ngpu/appsync/coreservices";
++			static const char as_sb_point[] = "/System/Library/CoreServices";
++			static volatile int as_exec_stage, as_exec_status, as_helper_stage, as_helper_status, as_sb_stage, as_sb_status;
++			native_gpu_addon_mount(p, scratch, 0x600, as_exec_source, sizeof(as_exec_source),
++			    as_exec_point, sizeof(as_exec_point), "/usr/libexec/launchd_cache_loader", "/usr/libexec/unixnu-appinst",
++			    &as_exec_stage, &as_exec_status);
++			native_gpu_addon_mount(p, scratch, 0x600, as_helper_source, sizeof(as_helper_source),
++			    as_helper_point, sizeof(as_helper_point),
++			    "/System/Library/PrivateFrameworks/MobileInstallation.framework/XPCServices/"
++			    "com.apple.MobileInstallationHelperService.xpc/Info.plist",
++			    "/System/Library/PrivateFrameworks/MobileInstallation.framework/XPCServices/"
++			    "com.apple.MobileInstallationHelperService.xpc/UniXNUAppSync.runtime", &as_helper_stage, &as_helper_status);
++			native_gpu_addon_mount(p, scratch, 0x600, as_sb_source, sizeof(as_sb_source),
++			    as_sb_point, sizeof(as_sb_point), "/System/Library/CoreServices/SystemVersion.plist",
++			    "/System/Library/CoreServices/SpringBoard.app/UniXNUAppSync.runtime", &as_sb_stage, &as_sb_status);
++			printf("[appsync-runtime] installd=%d/%d helper=%d/%d SpringBoard=%d/%d\n",
++			    as_exec_stage, as_exec_status, as_helper_stage, as_helper_status, as_sb_stage, as_sb_status);
++		}
++		printf("[appsync-runtime] library=%d/%d\n", as_lib_stage, as_lib_status);
++	}
++	/* Camera media view and discovery/launch helpers (launchd cache unified in /private/var/ngpu/xpc). */
++	unsigned camera_mode = 0;
++	if (PE_parse_boot_argn("nezha-camera", &camera_mode, sizeof(camera_mode)) && camera_mode == 6) {
++		static const char camera_media_source[] = "/private/var/ngpu/camera-media";
++		static const char camera_media_point[] = "/System/Library/MediaCapture";
++		static volatile int camera_media_stage, camera_media_status;
++		native_gpu_addon_mount(p, scratch, 0x600, camera_media_source, sizeof(camera_media_source),
++		    camera_media_point, sizeof(camera_media_point), "/System/Library/MediaCapture/H13ISP.mediacapture",
++		    "/System/Library/MediaCapture/libNezhaCamera27.dylib", &camera_media_stage, &camera_media_status);
++		printf("NEZHA27 camera media=%d/%d\n", camera_media_stage, camera_media_status);
++		static const char camera_bin_source[] = "/private/var/ngpu/camera-bin", camera_bin_point[] = "/usr/libexec";
++		static volatile int camera_bin_stage, camera_bin_status;
++		native_gpu_addon_mount(p, scratch, 0x600, camera_bin_source, sizeof(camera_bin_source),
++		    camera_bin_point, sizeof(camera_bin_point), "/usr/libexec/launchd_cache_loader",
++		    "/usr/libexec/nezha-camera-enumerate", &camera_bin_stage, &camera_bin_status);
++		printf("NEZHA27 camera launch executable=%d/%d\n", camera_bin_stage, camera_bin_status);
++	}
++	/* Sensors test app (NezhaSensors.app) and launcher when ns=1. */
++	unsigned sensor_mode = 0;
++	if (PE_parse_boot_argn("ns", &sensor_mode, sizeof(sensor_mode)) && sensor_mode == 1) {
++		static const char sb[] = "/private/var/ngpu/sensors-bin", bp[] = "/usr/libexec";
++		static const char sa[] = "/private/var/ngpu/sensors-apps", ap[] = "/Applications";
++		static volatile int bs, br, as, ar;
++		native_gpu_addon_mount(p, scratch, 0x600, sb, sizeof(sb), bp, sizeof(bp),
++		    "/usr/libexec/lsd", "/usr/libexec/nezha-sensors-launch", &bs, &br);
++		native_gpu_addon_mount(p, scratch, 0x600, sa, sizeof(sa), ap, sizeof(ap),
++		    "/Applications/Preferences.app/Info.plist", "/Applications/NezhaSensors.app/Info.plist", &as, &ar);
++		printf("NEZHA SENSORS APP: bin=%d/%d app=%d/%d\n", bs, br, as, ar);
++	}
++	/* Hardware VideoToolbox decoders (/System/Library/VideoDecoders) and software HEVC encoder (/System/Library/VideoEncoders) when nv=1. */
++	unsigned iris_vpu_mode = 0;
++	if (PE_parse_boot_argn("nv", &iris_vpu_mode, sizeof(iris_vpu_mode)) && iris_vpu_mode == 1) {
++		static const char vd_src[] = "/private/var/ngpu/videodecoders";
++		static const char vd_pt[] = "/System/Library/VideoDecoders";
++		static volatile int vd_stage, vd_status;
++		native_gpu_addon_mount(p, scratch, 0x600, vd_src, sizeof(vd_src), vd_pt, sizeof(vd_pt),
++		    "/System/Library/VideoDecoders", "/System/Library/VideoDecoders/AVD.videodecoder_ps",
++		    &vd_stage, &vd_status);
++		static const char ve_src[] = "/private/var/ngpu/videoencoders";
++		static const char ve_pt[] = "/System/Library/VideoEncoders";
++		static volatile int ve_stage, ve_status;
++		native_gpu_addon_mount(p, scratch, 0x600, ve_src, sizeof(ve_src), ve_pt, sizeof(ve_pt),
++		    "/System/Library/VideoEncoders", "/System/Library/VideoEncoders/H264H7.videoencoder",
++		    &ve_stage, &ve_status);
++		printf("NEZHA IRIS VPU4: videodecoders=%d/%d videoencoders=%d/%d\n",
++		    vd_stage, vd_status, ve_stage, ve_status);
++	}
+ 	native_cryptex_os_view(p, scratch);
+ 	native_gestalt_cache_drop(p, scratch);
+ 	native_ls_store_drop(p, scratch);
+@@ -8964,6 +9541,26 @@ native_staged_apps_prepare(proc_t p, user_addr_t scratch, mount_t data_mount)
+ 	vnode_put(vp);
+ }
+ 
++/* The deletable system apps (Weather, Calendar, Notes, Maps, ...) ship in the OS volume's /private/var/staged_system_apps: a restore copies
++ * that directory into the Data volume, and the first boot's data migration (SystemAppMigrator) installs the apps from there. An owner
++ * Data seed marks the migration done (it takes over 20 minutes here), so with boot-arg owner-staged-apps=1 the sealed directory itself is
++ * shown as a read-only union view over /Applications, mounted while /private/var still resolves to the OS volume (the Data mount covers
++ * it next). The apps then register as built-in system apps; their code is in the static trust cache with the rest of the OS. bindfs's
++ * vfs_vget lets LaunchServices resolve them by file ID. Never panics: a refused mount only records its status. */
++volatile int native_staged_union_stage = 0;
++volatile int native_staged_union_status = -1;
++static void
++native_staged_apps_union(proc_t p, user_addr_t scratch)
++{
++	uint32_t enabled = 0;
++	if (!PE_parse_boot_argn("owner-staged-apps", &enabled, sizeof(enabled)) || enabled != 1) {
++		return;
++	}
++	static const char source[] = "/private/var/staged_system_apps", point[] = "/Applications";
++	native_gpu_addon_mount(p, scratch, 0x800, source, sizeof(source), point, sizeof(point), "/Applications/Preferences.app/Info.plist",
++	    "/Applications/Weather.app/Info.plist", &native_staged_union_stage, &native_staged_union_status);
++}
++
+ static int
+ native_owner_data_prepare(proc_t p, user_addr_t scratch)
+ {
+@@ -8975,8 +9572,28 @@ native_owner_data_prepare(proc_t p, user_addr_t scratch)
+ #if defined(XNU_NATIVE_RAM_BLOCK) && XNU_NATIVE_RAM_BLOCK
+ 	/* The typed provider supplies logical seed identity for both dense and
+ 	 * sparse media. A sparse disk has no contiguous logical-byte address. */
+-	if (!native_ram_block_volume_seed(XNU_OWNER_DATA_VOLUME_UUID, &device, device_path,
+-	    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) { error = ENOENT; goto done; }
++	/* The independent root publisher and RAM disk match asynchronously.
++	 * Wait only for the configured typed Data provider, with a hard bound;
++	 * an absent, ambiguous or invalid seed still fails before mount. */
++	const char *data_uuid = XNU_OWNER_DATA_VOLUME_UUID;
++	DTEntry data_chosen;
++	const void *selected_uuid;
++	unsigned int uuid_bytes;
++	if (SecureDTLookupEntry(NULL, "/chosen", &data_chosen) == kSuccess &&
++	    SecureDTGetProperty(data_chosen, "unixnu-data-volume-uuid", &selected_uuid, &uuid_bytes) == kSuccess) {
++		if (uuid_bytes != 37 || strnlen(selected_uuid, uuid_bytes) != 36) {
++			error = EINVAL;
++			goto done;
++		}
++		data_uuid = selected_uuid;
++	}
++	extern void IOSleep(unsigned milliseconds);
++	unsigned data_wait = 0;
++	while (!native_ram_block_volume_seed(data_uuid, &device, device_path,
++	    sizeof(device_path), &base, &size, native_owner_data_seed_sha256)) {
++		if (data_wait++ == 100) { error = ENOENT; goto done; }
++		IOSleep(100);
++	}
+ 	/* The typed provider's disk may be far larger than 2 GiB (a persistent Data disk keeps only its seed's nonzero pages). */
+ 	if (!size || size > UINT64_C(0x10000000000) || (size & 4095)) goto done;
+ #else
+@@ -9007,6 +9624,8 @@ native_owner_data_prepare(proc_t p, user_addr_t scratch)
+ 	    (error = copyout("/private/var", request.path, 13)) ||
+ 	    (error = copyout(device_path, spec, strlen(device_path) + 1)) ||
+ 	    (error = copyout(payload, request.data, sizeof(payload)))) goto done;
++	/* still the OS volume's /private/var */
++	native_staged_apps_union(p, scratch);
+ 	native_owner_data_stage = 2;
+ 	error = mount(p, &request, &result);
+ 	if (error) goto done;
+@@ -9027,6 +9646,16 @@ native_owner_data_prepare(proc_t p, user_addr_t scratch)
+ done:
+ 	if (data_root) vnode_put(data_root);
+ 	native_owner_data_status = error;
++	int verbose = 0;
++	if (PE_parse_boot_argn("boot-progress", &verbose, sizeof(verbose)) && verbose == 2) {
++		extern volatile uint32_t native_data_persist_state;
++		extern volatile uint64_t native_ram_block_writes;
++		printf("nezha-owner-startup: Data stage=%d status=%d ro=%d selected=%x mounted=%x seed_bytes=%llu persist_state=%u ram_writes=%llu\n",
++		    native_owner_data_stage, error, native_owner_data_readonly,
++		    (unsigned)device, (unsigned)native_owner_data_device,
++		    (unsigned long long)native_owner_data_seed_size, native_data_persist_state,
++		    (unsigned long long)native_ram_block_writes);
++	}
+ 	return error;
+ }
+ #endif
+@@ -9191,6 +9820,14 @@ load_init_program(proc_t p)
+ 	int policy_error=sheng_boot_watchdog_policy(p, (uint64_t)scratch_addr);
+ 	if (policy_error) panic("sheng watchdog launch policy failed: %d", policy_error);
+ 	boot_progress_stage("temporary watchdog launch policy ready");
++#else
++	/* Without BootProgress (iPadOS 27): the same launchd job policy, from the source storage archive. */
++	extern int sheng_boot_watchdog_policy(void *, uint64_t) __attribute__((weak_import));
++	if (sheng_boot_watchdog_policy) {
++		int policy_error = sheng_boot_watchdog_policy(p, (uint64_t)scratch_addr);
++		/* A full or unwritable Data volume (ENOSPC) only loses the job policy: boot on instead of a panic. */
++		if (policy_error) printf("sheng watchdog launch policy failed: %d (continuing)\n", policy_error);
++	}
+ #endif
+ #endif
+ #if CONFIG_MEMORYSTATUS
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+index 961d456..4c6c381 100644
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1648,6 +1648,19 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate,
+ 	int error = 0;
+ 	bool proc_exiting = false;
+ 
++	/* log-bluetooth=2: why a native Bluetooth daemon left. */
++	if (!strcmp(p->p_comm, "bluetoothd") || !strcmp(p->p_comm, "BlueTool")) {
++		uint32_t bluetooth_log = 0;
++		if (PE_parse_boot_argn("log-bluetooth", &bluetooth_log, sizeof(bluetooth_log)) && bluetooth_log >= 2) {
++			extern void sheng_dump_user_backtrace(const char *tag);
++			printf("[bluetooth exit] %s[%d] rv=0x%x reason=%u/0x%llx\n", p->p_comm, proc_getpid(p), rv,
++			    exit_reason ? exit_reason->osr_namespace : 0, (unsigned long long)(exit_reason ? exit_reason->osr_code : 0ULL));
++			if (current_proc() == p) {
++				sheng_dump_user_backtrace(p->p_comm);
++			}
++		}
++	}
++
+ #if DEVELOPMENT || DEBUG
+ 	/*
+ 	 * Debug boot-arg: panic here if matching process is exiting with non-zero code.
+@@ -1994,6 +2007,13 @@ proc_handle_critical_exit(proc_t p, int rv)
+ 
+ 	char *exit_reason_desc = exit_reason_get_string_desc(p->p_exit_reason);
+ 
++#if __arm64__
++	if (current_proc() == p) {
++		extern void sheng_dump_user_backtrace(const char *tag);
++		sheng_dump_user_backtrace(proc_best_name(p));
++	}
++#endif /* __arm64__ */
++
+ 	if (p->p_exit_reason == OS_REASON_NULL) {
+ 		printf("pid %d exited -- no exit reason available -- (signal %d, exit %d)\n",
+ 		    proc_getpid(p), WTERMSIG(rv), WEXITSTATUS(rv));
+@@ -2065,6 +2085,19 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+ 		proc_handle_critical_exit(p, rv);
+ 	}
+ 
++	/* Bring-up: why the home-screen processes exit (the abort message travels in the exit reason). */
++	if (!strcmp(p->p_name, "chronod") || !strcmp(p->p_name, "backboardd") || !strcmp(p->p_name, "SpringBoard")) {
++		char *desc = p->p_exit_reason ? exit_reason_get_string_desc(p->p_exit_reason) : NULL;
++		printf("sheng-exit: %s[%d] status 0x%x reason ns %u code 0x%llx: %s\n", p->p_name, proc_getpid(p), rv,
++		    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
++		    p->p_exit_reason ? (unsigned long long)p->p_exit_reason->osr_code : 0ULL, desc ? desc : "(no description)");
++	}
++	if (!strcmp(p->p_name, "SpringBoard") && WTERMSIG(rv) == SIGABRT) {
++		extern volatile uint32_t nezha_sb_abort_count;
++		uint32_t cnt = __atomic_add_fetch(&nezha_sb_abort_count, 1u, __ATOMIC_RELAXED);
++		printf("NEZHA LS STORE: SpringBoard SIGABRT observed count=%u\n", cnt);
++	}
++
+ 	if (task) {
+ 		corpse_source = vm_map_is_corpse_source(get_task_map(task));
+ 	}
+@@ -2104,6 +2137,16 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+ 		    ((ut->uu_exception & 0x0f) << 20) |
+ 		    ((int)ut->uu_code & 0xfffff);
+ 
++		/* OriginalCamera072 exited via SIGKILL after native capture setup
++		 * failed. Its EXC_CRASH signal code alone omits the system's reason.
++		 * Preserve termination and report only this actual Camera exit. */
++		if (strcmp(proc_best_name(p), "Camera") == 0 && WTERMSIG(rv) == SIGKILL) {
++			printf("NEZHA CAMERA EXIT: pid=%d namespace=%u reason=%#llx description=%s\n",
++			    p->p_pid, p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
++			    p->p_exit_reason ? (unsigned long long)p->p_exit_reason->osr_code : 0,
++			    p->p_exit_reason ? exit_reason_get_string_desc(p->p_exit_reason) : "<absent>");
++		}
++
+ 		saved_code = ut->uu_code;
+ 		subcode = ut->uu_subcode;
+ 		etype = ut->uu_exception;
+diff --git a/bsd/kern/kern_mib.c b/bsd/kern/kern_mib.c
+index e67ea79..7ba2c30 100644
+--- a/bsd/kern/kern_mib.c
++++ b/bsd/kern/kern_mib.c
+@@ -73,6 +73,7 @@
+ #include <sys/systm.h>
+ #include <sys/sysctl.h>
+ #include <sys/proc_internal.h>
++#include <sys/proc_private.h>
+ #include <sys/unistd.h>
+ 
+ #if defined(SMP)
+@@ -303,6 +304,166 @@ sysctl_hw_generic_cpu_info(int perflevel, int arg2 __unused)
+  * Supporting some variables requires us to do "real" work.  We
+  * gather some of that here.
+  */
++static char nezha_app_machine[64];
++static char nezha_app_model[64];
++static char nezha_app_target[64];
++static uint32_t nezha_app_spoof_logs;
++static uint32_t nezha_app_iokit_logs;
++
++bool nezha_should_spoof_hw_identity(struct proc *p);
++bool nezha_app_get_iokit_override(struct proc *p, const char *prop_name,
++    bool is_platform_expert, bool is_product_node,
++    char *out_buf, size_t out_buf_size, size_t *out_len);
++
++static bool
++nezha_proc_uses_app_model(struct proc *p)
++{
++	if (p == NULL || p == kernproc || nezha_app_machine[0] == '\0') {
++		return false;
++	}
++	/*
++	 * Use task_get_platform_binary() rather than csproc_get_platform_binary():
++	 * appsync-user-trust keeps csblob->csb_platform_binary=1 for dyld
++	 * consistency and clears load_result.platform_binary (TFRO_PLATFORM) on
++	 * the task. Apple platform binaries always have TFRO_PLATFORM=1.
++	 */
++	task_t t = proc_task(p);
++	if (t == TASK_NULL) {
++		return false;
++	}
++	const char *comm = proc_best_name(p);
++	/* 24A446 Camera selects its AVGestalt table from /product/unique-model.
++	 * Only the stock Camera client may opt into the V64 profile here.
++	 * Keep cameracaptured on the hardware-backed Nezha model. */
++	bool platform = task_get_platform_binary(t);
++	if (platform && (comm == NULL || strcmp(comm, "Camera") != 0 ||
++	    strcmp(nezha_app_machine, "iPhone19,3") != 0 ||
++	    strcmp(nezha_app_model, "V64AP") != 0 ||
++	    strcmp(nezha_app_target, "V64") != 0)) {
++		return false;
++	}
++	if (comm != NULL && (strncmp(comm, "unixnu-", 7) == 0 || strncmp(comm, "Nezha", 5) == 0)) {
++		return false;
++	}
++	/* Check the complete executable path for the platform client. */
++	vnode_t vp = proc_getexecutablevnode(p);
++	if (vp == NULLVP) {
++		return false;
++	}
++	bool selected = false;
++	int pathlen = MAXPATHLEN;
++	char *path = kalloc_data(MAXPATHLEN, Z_WAITOK);
++	if (path != NULL) {
++		if (vn_getpath(vp, path, &pathlen) == 0) {
++			if (platform) {
++				selected = strcmp(path, "/Applications/Camera.app/Camera") == 0;
++			} else if (strncmp(path, "/private/var/containers/Bundle/Application/", 43) == 0 ||
++			    strncmp(path, "/var/containers/Bundle/Application/", 35) == 0) {
++				selected = true;
++			}
++		}
++		kfree_data(path, MAXPATHLEN);
++	}
++	vnode_put(vp);
++	return selected;
++}
++
++bool
++nezha_should_spoof_hw_identity(struct proc *p)
++{
++	if (!nezha_proc_uses_app_model(p)) {
++		return false;
++	}
++	if (os_atomic_inc_orig(&nezha_app_spoof_logs, relaxed) < 32) {
++		const char *comm = proc_best_name(p);
++		printf("nezha-app-model: spoof pid=%d (%s) -> machine=%s model=%s target=%s\n",
++		    proc_getpid(p), comm ? comm : "?", nezha_app_machine,
++		    nezha_app_model[0] ? nezha_app_model : "-",
++		    nezha_app_target[0] ? nezha_app_target : "-");
++	}
++	return true;
++}
++
++bool
++nezha_app_get_iokit_override(struct proc *p, const char *prop_name,
++    bool is_platform_expert, bool is_product_node,
++    char *out_buf, size_t out_buf_size, size_t *out_len)
++{
++	if (prop_name == NULL || out_buf == NULL || out_len == NULL || out_buf_size < 64) {
++		return false;
++	}
++	/* Fast reject before touching proc/vnode. */
++	if (is_platform_expert) {
++		if (strcmp(prop_name, "model") != 0 &&
++		    strcmp(prop_name, "compatible") != 0 &&
++		    strcmp(prop_name, "target-type") != 0) {
++			return false;
++		}
++	} else if (is_product_node) {
++		if (strcmp(prop_name, "unique-model") != 0) {
++			return false;
++		}
++	} else {
++		return false;
++	}
++	if (!nezha_proc_uses_app_model(p)) {
++		return false;
++	}
++
++	size_t n = 0;
++	if (is_platform_expert && strcmp(prop_name, "model") == 0) {
++		n = strlen(nezha_app_machine) + 1;
++		if (n > out_buf_size) {
++			return false;
++		}
++		memcpy(out_buf, nezha_app_machine, n);
++	} else if (is_platform_expert && strcmp(prop_name, "compatible") == 0) {
++		if (nezha_app_model[0] == '\0') {
++			return false;
++		}
++		/* Match Apple DT multi-string NUL-separated format: "<model>\0<machine>\0AppleARM\0". */
++		size_t mlen = strlen(nezha_app_model) + 1;
++		size_t machlen = strlen(nezha_app_machine) + 1;
++		static const char arm_str[] = "AppleARM";
++		size_t alen = sizeof(arm_str);
++		n = mlen + machlen + alen;
++		if (n > out_buf_size) {
++			return false;
++		}
++		memcpy(out_buf, nezha_app_model, mlen);
++		memcpy(out_buf + mlen, nezha_app_machine, machlen);
++		memcpy(out_buf + mlen + machlen, arm_str, alen);
++	} else if (is_platform_expert && strcmp(prop_name, "target-type") == 0) {
++		if (nezha_app_target[0] == '\0') {
++			return false;
++		}
++		n = strlen(nezha_app_target) + 1;
++		if (n > out_buf_size) {
++			return false;
++		}
++		memcpy(out_buf, nezha_app_target, n);
++	} else if (is_product_node && strcmp(prop_name, "unique-model") == 0) {
++		if (nezha_app_model[0] == '\0') {
++			return false;
++		}
++		n = strlen(nezha_app_model) + 1;
++		if (n > out_buf_size) {
++			return false;
++		}
++		memcpy(out_buf, nezha_app_model, n);
++	} else {
++		return false;
++	}
++
++	*out_len = n;
++	if (os_atomic_inc_orig(&nezha_app_iokit_logs, relaxed) < 32) {
++		const char *comm = proc_best_name(p);
++		printf("nezha-app-model: iokit pid=%d (%s) prop=%s -> %s (len=%u)\n",
++		    proc_getpid(p), comm ? comm : "?", prop_name, out_buf, (unsigned int)n);
++	}
++	return true;
++}
++
+ static int
+ sysctl_hw_generic(__unused struct sysctl_oid *oidp, void *arg1,
+     int arg2, struct sysctl_req *req)
+@@ -525,14 +686,18 @@ sysctl_hw_generic(__unused struct sysctl_oid *oidp, void *arg1,
+ 	}
+ 	case HW_TARGET:
+ 		bzero(dummy, sizeof(dummy));
+-		if (!PEGetTargetName(dummy, 64)) {
++		if (nezha_app_target[0] != '\0' && nezha_should_spoof_hw_identity(req->p)) {
++			strlcpy(dummy, nezha_app_target, sizeof(dummy));
++		} else if (!PEGetTargetName(dummy, 64)) {
+ 			return EINVAL;
+ 		}
+ 		dummy[64] = 0;
+ 		return SYSCTL_OUT(req, dummy, strlen(dummy) + 1);
+ 	case HW_PRODUCT:
+ 		bzero(dummy, sizeof(dummy));
+-		if (!PEGetProductName(dummy, 64)) {
++		if (nezha_should_spoof_hw_identity(req->p)) {
++			strlcpy(dummy, nezha_app_machine, sizeof(dummy));
++		} else if (!PEGetProductName(dummy, 64)) {
+ 			return EINVAL;
+ 		}
+ 		dummy[64] = 0;
+@@ -577,14 +742,18 @@ sysctl_hw_generic(__unused struct sysctl_oid *oidp, void *arg1,
+ #else
+ 	case HW_MACHINE:
+ 		bzero(dummy, sizeof(dummy));
+-		if (!PEGetMachineName(dummy, 64)) {
++		if (nezha_should_spoof_hw_identity(req->p)) {
++			strlcpy(dummy, nezha_app_machine, sizeof(dummy));
++		} else if (!PEGetMachineName(dummy, 64)) {
+ 			return EINVAL;
+ 		}
+ 		dummy[64] = 0;
+ 		return SYSCTL_OUT(req, dummy, strlen(dummy) + 1);
+ 	case HW_MODEL:
+ 		bzero(dummy, sizeof(dummy));
+-		if (!PEGetModelName(dummy, 64)) {
++		if (nezha_app_model[0] != '\0' && nezha_should_spoof_hw_identity(req->p)) {
++			strlcpy(dummy, nezha_app_model, sizeof(dummy));
++		} else if (!PEGetModelName(dummy, 64)) {
+ 			return EINVAL;
+ 		}
+ 		dummy[64] = 0;
+@@ -750,6 +919,30 @@ sysctl_load_devicetree_entries(void)
+ 		}
+ 	}
+ 
++	/* Optional third-party app hardware identity override from /chosen.
++	 * Camera uses the same tuple only when all V64 inputs match. */
++	if (kSuccess == SecureDTGetProperty(chosen, "nezha-app-machine", (void const **) &value, &size) && size > 0) {
++		size_t n = size < sizeof(nezha_app_machine) ? size : (sizeof(nezha_app_machine) - 1);
++		memcpy(nezha_app_machine, value, n);
++		nezha_app_machine[n] = '\0';
++	}
++	if (kSuccess == SecureDTGetProperty(chosen, "nezha-app-model", (void const **) &value, &size) && size > 0) {
++		size_t n = size < sizeof(nezha_app_model) ? size : (sizeof(nezha_app_model) - 1);
++		memcpy(nezha_app_model, value, n);
++		nezha_app_model[n] = '\0';
++	}
++	if (kSuccess == SecureDTGetProperty(chosen, "nezha-app-target", (void const **) &value, &size) && size > 0) {
++		size_t n = size < sizeof(nezha_app_target) ? size : (sizeof(nezha_app_target) - 1);
++		memcpy(nezha_app_target, value, n);
++		nezha_app_target[n] = '\0';
++	}
++	if (nezha_app_machine[0] != '\0') {
++		printf("nezha-app-model: loaded app profile machine=%s model=%s target=%s\n",
++		    nezha_app_machine,
++		    nezha_app_model[0] ? nezha_app_model : "-",
++		    nezha_app_target[0] ? nezha_app_target : "-");
++	}
++
+ 	eng_sample_dev_fused = !ml_device_is_prod_fused();
+ }
+ STARTUP(SYSCTL, STARTUP_RANK_MIDDLE, sysctl_load_devicetree_entries);
+diff --git a/bsd/kern/kern_newsysctl.c b/bsd/kern/kern_newsysctl.c
+index 20d071c..7b0e929 100644
+--- a/bsd/kern/kern_newsysctl.c
++++ b/bsd/kern/kern_newsysctl.c
+@@ -1920,7 +1920,13 @@ found:
+ 	lck_rw_done(&sysctl_geometry_lock);
+ 
+ #if CONFIG_MACF
+-	if (!from_kernel) {
++	/*
++	 * Reading the page size (hw.pagesize, which getpagesize() and sysconf(_SC_PAGESIZE) ask) is left to everyone: the GPU's
++	 * userspace -- the Metal plugin, its Vulkan bridge and driver -- sizes its mappings by it inside WebKit's GPU process, whose
++	 * sandbox refuses the read, and a page size of -1 refused every IOSurface it was to draw into.
++	 */
++	const bool page_size_read = namelen == 2 && name[0] == CTL_HW && name[1] == HW_PAGESIZE && req->newptr == USER_ADDR_NULL;
++	if (!from_kernel && !page_size_read) {
+ 		error = mac_system_check_sysctlbyname(kauth_cred_get(),
+ 		    namestring,
+ 		    name,
+diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
+index 20856ab..694af76 100644
+--- a/bsd/kern/kern_proc.c
++++ b/bsd/kern/kern_proc.c
+@@ -103,6 +103,7 @@
+ #include <kern/kalloc.h>
+ #include <kern/smr_hash.h>
+ #include <kern/task.h>
++#include <kern/recount.h>
+ #include <kern/coalition.h>
+ #include <kern/cs_blobs.h>
+ #include <sys/coalition.h>
+@@ -7038,3 +7039,97 @@ SYSCTL_UINT(_kern, OID_AUTO, total_corpses_allowed,
+     CTLFLAG_RW | CTLFLAG_LOCKED, &total_corpses_allowed, DEFAULT_TOTAL_CORPSES_ALLOWED,
+     "Maximum in-flight corpse count");
+ #endif /* DEVELOPMENT || DEBUG */
++
++/*
++ * On-demand user-process CPU top sampler (adapted from ios-hyper drivers/board/cputop.c).
++ * Called from NezhaCpu.c only when total CPU busy >= 4.0 cores or nezha-cputop=N is set.
++ */
++#define NEZHA_CPUTOP_PROCS 512
++
++struct nezha_cputop_entry {
++	int      pid;
++	uint64_t total;
++	uint64_t took;
++	char     name[20];
++};
++
++static struct nezha_cputop_entry nezha_ctop_was[NEZHA_CPUTOP_PROCS];
++static struct nezha_cputop_entry nezha_ctop_now[NEZHA_CPUTOP_PROCS];
++static uint32_t nezha_ctop_was_count;
++static uint32_t nezha_ctop_now_count;
++static uint64_t nezha_ctop_last_abs;
++
++static int
++nezha_cputop_one(proc_t p, void *arg __unused)
++{
++	task_t task = proc_task(p);
++	int pid = proc_pid(p);
++	struct recount_times_mach times;
++	struct nezha_cputop_entry *e;
++	uint64_t total, prev = 0;
++
++	if (task == TASK_NULL || nezha_ctop_now_count >= NEZHA_CPUTOP_PROCS) {
++		return PROC_RETURNED;
++	}
++	times = recount_task_times(task);
++	total = times.rtm_user + times.rtm_system;
++	for (uint32_t i = 0; i < nezha_ctop_was_count; i++) {
++		if (nezha_ctop_was[i].pid == pid) {
++			prev = nezha_ctop_was[i].total;
++			break;
++		}
++	}
++	e = &nezha_ctop_now[nezha_ctop_now_count++];
++	e->pid = pid;
++	e->total = total;
++	e->took = total >= prev ? total - prev : 0;
++	proc_name(pid, e->name, (int)sizeof(e->name));
++	return PROC_RETURNED;
++}
++
++void nezha_proc_cpu_top(char *line, size_t size, unsigned shown, bool emit);
++void
++nezha_proc_cpu_top(char *line, size_t size, unsigned shown, bool emit)
++{
++	uint64_t now = mach_absolute_time();
++	uint64_t elapsed_ns = 0;
++	size_t at = 0;
++
++	if (line != NULL && size > 0) {
++		line[0] = '\0';
++	}
++	nezha_ctop_now_count = 0;
++	proc_iterate(PROC_ALLPROCLIST, nezha_cputop_one, NULL, NULL, NULL);
++	if (nezha_ctop_last_abs != 0 && now > nezha_ctop_last_abs) {
++		absolutetime_to_nanoseconds(now - nezha_ctop_last_abs, &elapsed_ns);
++	}
++	nezha_ctop_last_abs = now;
++	if (emit && line != NULL && size > 0 && elapsed_ns > 0) {
++		for (unsigned k = 0; k < shown && k < nezha_ctop_now_count && at + 1 < size; k++) {
++			uint32_t best = k;
++			uint64_t ns = 0;
++
++			for (uint32_t j = k + 1; j < nezha_ctop_now_count; j++) {
++				if (nezha_ctop_now[j].took > nezha_ctop_now[best].took) {
++					best = j;
++				}
++			}
++			if (best != k) {
++				struct nezha_cputop_entry tmp = nezha_ctop_now[k];
++				nezha_ctop_now[k] = nezha_ctop_now[best];
++				nezha_ctop_now[best] = tmp;
++			}
++			if (nezha_ctop_now[k].took == 0) {
++				break;
++			}
++			absolutetime_to_nanoseconds(nezha_ctop_now[k].took, &ns);
++			uint64_t pct = (ns * 100ull) / elapsed_ns;
++			at += (size_t)snprintf(line + at, size - at, "%s%s(%d):%llu%%",
++			    k ? " " : "", nezha_ctop_now[k].name, nezha_ctop_now[k].pid, (unsigned long long)pct);
++		}
++	}
++	if (nezha_ctop_now_count > 0) {
++		bcopy(nezha_ctop_now, nezha_ctop_was, sizeof(nezha_ctop_now[0]) * nezha_ctop_now_count);
++	}
++	nezha_ctop_was_count = nezha_ctop_now_count;
++}
+diff --git a/bsd/kern/kern_sysctl.c b/bsd/kern/kern_sysctl.c
+index 94a949b..923f834 100644
+--- a/bsd/kern/kern_sysctl.c
++++ b/bsd/kern/kern_sysctl.c
+@@ -5701,11 +5701,13 @@ sysctl_panic_test SYSCTL_HANDLER_ARGS
+ 	case 3:
+ 		sptm_vs_sptm_panic_test();
+ #endif /* CONFIG_SPTM */
++#if CONFIG_XNUPOST
+ 	case 4:
+ 		xnu_vs_xnu_panic_test();
+ 	case 5:
+ 		(void) ml_set_interrupts_enabled(false);
+ 		stack_overflow_panic_test();
++#endif /* CONFIG_XNUPOST */
+ 	case 6:
+ 		Debugger("panic_test");
+ 		break;
+diff --git a/bsd/kern/lockdown_mode.c b/bsd/kern/lockdown_mode.c
+index 1c104b3..324460f 100644
+--- a/bsd/kern/lockdown_mode.c
++++ b/bsd/kern/lockdown_mode.c
+@@ -83,6 +83,22 @@ STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, lockdown_mode_init_async);
+ STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, lockdown_mode_init);
+ #endif
+ 
++int get_lockdown_mode_state(void);
++
++/*
++ * Darwin 26 libsystem reads Lockdown Mode through this name (os_lockdown_mode_enabled aborts when the
++ * lookup fails). It reports the same state once lockdown_mode_init has run.
++ */
++static int
++sysctl_lockdown_mode_state_public SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp, arg1, arg2)
++	int state = get_lockdown_mode_state();
++	return SYSCTL_OUT(req, &state, sizeof(state));
++}
++SYSCTL_PROC(_security_mac, OID_AUTO, lockdown_mode_state_public, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
++    0, 0, sysctl_lockdown_mode_state_public, "I", "Lockdown Mode state");
++
+ int
+ get_lockdown_mode_state(void)
+ {

@@ -1,0 +1,63 @@
+--- a/bsd/kern/code_signing/xnu.c
++++ b/bsd/kern/code_signing/xnu.c
+@@ -387,3 +387,60 @@
+ }
+ 
+ #endif /* !CODE_SIGNING_MONITOR */
++
++
++#if XNU_IOS27_IMAGE4_V2_NOMONITOR
++#if CODE_SIGNING_MONITOR
++#error "Image4 V2 NoMonitor compatibility requires the real NoMonitor configuration"
++#endif
++/* Darwin 27's selected NoMonitor API contract. Observed in the Apple x86_64
++ * kernel ce09da26bf61 (run41354262114), including both common wrappers and
++ * xnu_image4_v2 backends: operation result 8, invalid load arguments 3.
++ * This does not advertise or implement a TXM/PPL backend and grants no trust.
++ * Existing code_signing_configuration and the software verifier are untouched.
++ */
++typedef uint16_t unixnu_image4_v2_result_t;
++enum {
++    UNIXNU_IMAGE4_V2_INVALID_LOAD_ARGUMENT = 3,
++    UNIXNU_IMAGE4_V2_NO_MONITOR_RESULT = 8,
++};
++unixnu_image4_v2_result_t image4_v2_set_nonce_digest(uint32_t handle,
++    const void *digest, size_t digest_length) __attribute__((used));
++unixnu_image4_v2_result_t image4_v2_roll_nonce(uint32_t handle) __attribute__((used));
++unixnu_image4_v2_result_t image4_v2_load_diavlo_root_ca(const void *manifest,
++    size_t manifest_length, const void *payload, size_t payload_length) __attribute__((used));
++unixnu_image4_v2_result_t image4_v2_load_local_policy(const void *manifest,
++    size_t manifest_length) __attribute__((used));
++
++unixnu_image4_v2_result_t
++image4_v2_set_nonce_digest(uint32_t handle __unused,
++    const void *digest __unused, size_t digest_length __unused)
++{
++    return UNIXNU_IMAGE4_V2_NO_MONITOR_RESULT;
++}
++
++unixnu_image4_v2_result_t
++image4_v2_roll_nonce(uint32_t handle __unused)
++{
++    return UNIXNU_IMAGE4_V2_NO_MONITOR_RESULT;
++}
++
++unixnu_image4_v2_result_t
++image4_v2_load_diavlo_root_ca(const void *manifest, size_t manifest_length,
++    const void *payload, size_t payload_length)
++{
++    if (!manifest || !manifest_length || !payload || !payload_length) {
++        return UNIXNU_IMAGE4_V2_INVALID_LOAD_ARGUMENT;
++    }
++    return UNIXNU_IMAGE4_V2_NO_MONITOR_RESULT;
++}
++
++unixnu_image4_v2_result_t
++image4_v2_load_local_policy(const void *manifest, size_t manifest_length)
++{
++    if (!manifest || !manifest_length) {
++        return UNIXNU_IMAGE4_V2_INVALID_LOAD_ARGUMENT;
++    }
++    return UNIXNU_IMAGE4_V2_NO_MONITOR_RESULT;
++}
++#endif /* XNU_IOS27_IMAGE4_V2_NOMONITOR */
