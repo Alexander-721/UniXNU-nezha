@@ -48,7 +48,7 @@ def build_bootshim(out_bin: Path, cc: str = "aarch64-linux-gnu-gcc", objcopy: st
     return out_bin
 
 
-def build_edk2(silicium_root: Path, out_fd: Path, target: str = "DEBUG", toolchain: str = "GCC") -> Path:
+def build_edk2(silicium_root: Path, out_fd: Path, target: str = "DEBUG", toolchain: str = "CLANGPDB") -> Path:
     basecore = silicium_root / "Mu_Basecore"
     basetools = basecore / "BaseTools"
     if not (basetools / "Conf" / "tools_def.template").is_file():
@@ -94,6 +94,8 @@ def build_edk2(silicium_root: Path, out_fd: Path, target: str = "DEBUG", toolcha
         env["PYTHON_COMMAND"] = sys.executable
         env["GCC_AARCH64_PREFIX"] = env.get("GCC_AARCH64_PREFIX", "aarch64-linux-gnu-")
         env["GCC5_AARCH64_PREFIX"] = env["GCC_AARCH64_PREFIX"]
+        if toolchain == "CLANGPDB" and shutil.which("clang"):
+            env.setdefault("CLANG_BIN", str(Path(shutil.which("clang")).parent) + "/")
 
         cmd = [
             str(basetools / "BinWrappers" / "PosixLike" / "build"),
@@ -122,7 +124,8 @@ def main():
     p.add_argument("--out-dir", type=Path, required=True, help="Output directory for NezhaBootShim.bin and SILICIUM_UEFI.fd")
     p.add_argument("--shim-only", action="store_true", help="Only assemble NezhaBootShim.bin")
     p.add_argument("--target", default="DEBUG", choices=("RELEASE", "DEBUG"))
-    p.add_argument("--toolchain", default="GCC")
+    default_tc = "CLANGPDB" if (shutil.which("clang") and shutil.which("lld-link")) else "GCC"
+    p.add_argument("--toolchain", default=default_tc)
     args = p.parse_args()
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
