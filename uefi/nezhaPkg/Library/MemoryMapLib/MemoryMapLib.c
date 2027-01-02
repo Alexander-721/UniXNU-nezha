@@ -13,8 +13,8 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR mRegions[] = {
   // ABL load window: kernel Image with the embedded payload (read in place), DTB, ramdisks.
   {"kernel_input", NEZHA_KERNEL_BASE, NEZHA_KERNEL_SIZE, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
   {"Display Reserved", NEZHA_SPLASH_BASE, NEZHA_SPLASH_SIZE, AddMem, MEM_RES, UNCACHEABLE, Reserv, ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED},
-  // XNU owned window: /memory bank 0x8c0000000 + 5 GiB, no reserved-memory node inside.
-  {"Darwin High RAM", 0x8c0000000ULL, 0x140000000ULL, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
+  // XNU owned window: contiguous /memory banks from 0x8c0000000 + 12.5 GiB (0x320000000).
+  {"Darwin High RAM", 0x8c0000000ULL, 0x320000000ULL, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP},
   // Read-only pinned payload transport. No UFS PHY/GCC or SMMU programming.
   {"ufs-hc", 0x01d84000, 0x3000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, ARM_MEMORY_REGION_ATTRIBUTE_DEVICE},
   {"apps-smmu-ufs", 0x15000000, 0x100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, ARM_MEMORY_REGION_ATTRIBUTE_DEVICE},

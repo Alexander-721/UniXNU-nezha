@@ -18,6 +18,7 @@
   DEFINE FD_BLOCKS = 0x800
 
 [BuildOptions]
+  *_GCC_AARCH64_CC_FLAGS = -fno-stack-protector -D __DEPRECATED_AARCH64_4K_RUNTIME_GRANULARITY
   # Do not embed output-directory-dependent CodeView/PDB records in EFI images.
   *_CLANGPDB_*_DLINK_FLAGS = /DEBUG:NONE
   *_CLANGPDB_*_CC_FLAGS = -Wno-unused-const-variable -Wno-sometimes-uninitialized -Wno-unaligned-access -Wno-deprecated-non-prototype
@@ -28,6 +29,7 @@
   *_CLANGPDB_*_DLINK_FLAGS = /ALIGN:0x1000
 [BuildOptions.common.EDKII.DXE_RUNTIME_DRIVER]
   *_CLANGPDB_*_DLINK_FLAGS = /ALIGN:0x10000
+  *_GCC_AARCH64_DLINK2_FLAGS = -Wl,-z,common-page-size=0x10000 -Wl,-z,max-page-size=0x10000
 
 !include MdePkg/MdeLibs.dsc.inc
 

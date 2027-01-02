@@ -1,26 +1,33 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Template configuration for NezhaPinnedBootDxe.
-// Copy to PinnedConfig.h (gitignored) and populate with your device's pinned
-// /data/unixnu/ios27/payload-main.img UFS physical extent map and per-chunk
-// SHA-256 verification table before building the inactive-slot UEFI loader.
+// Default template disables UFS pinned-file boot (PINNED_REGISTRY_TEST_ONLY=1)
+// so fastboot-boot RAM payload builds compile and run with zero device secrets.
+// For inactive-slot UFS booting, copy to PinnedConfig.h (gitignored), remove
+// PINNED_REGISTRY_TEST_ONLY, and populate your device's userdata GPT GUIDs,
+// FIEMAP extents, and 128 KiB SHA-256 chunk hashes.
 #ifndef NEZHA_PINNED_CONFIG_H_
 #define NEZHA_PINNED_CONFIG_H_
 
 #include <Uefi.h>
 #include "PinnedPolicy.h"
 
-#define PINNED_PAYLOAD_BYTES  (176ULL * 1024ULL * 1024ULL)
-#define PINNED_CHUNK_BYTES    (128U * 1024U)
-#define PINNED_CHUNK_COUNT    ((UINT32)(PINNED_PAYLOAD_BYTES / PINNED_CHUNK_BYTES))
+#define PINNED_REGISTRY_TEST_ONLY  1
+#define PINNED_PARTITION_FIRST     0ULL
+#define PINNED_PARTITION_BLOCKS    1ULL
 
-// Replace with your pinned file's FIEMAP extent table on userdata (LUN 0, 4 KiB LBA).
-static const PINNED_EXTENT mPinnedExtents[] = {
+static const UINT8 mExpectedDiskGuid[16] = { 0 };
+static const UINT8 mExpectedUserdataGuid[16] = { 0 };
+
+static const PINNED_EXTENT mPlaceholderExtents[1] = {
   { 0ULL, 0ULL, 0ULL },
 };
 
-// Replace with SHA-256 digests (32 bytes per 128 KiB chunk) of your payload image.
-static const UINT8 mPinnedChunkHashes[1][32] = {
+static const UINT8 mPlaceholderHashes[1][32] = {
   { 0 },
+};
+
+static const PINNED_PROFILE mProfiles[1] = {
+  { 27U, 0ULL, mPlaceholderExtents, 1U, mPlaceholderHashes, 1U },
 };
 
 #endif

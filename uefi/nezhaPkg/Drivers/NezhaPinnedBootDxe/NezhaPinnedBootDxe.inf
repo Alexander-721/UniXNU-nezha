@@ -27,6 +27,7 @@
 [Protocols]
   gEfiBlockIoProtocolGuid
   gEfiDevicePathProtocolGuid
+  gNezhaPinnedBootProtocolGuid
 [Guids]
   gEfiEventExitBootServicesGuid
 [Depex]

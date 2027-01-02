@@ -49,3 +49,6 @@
   gArmTokenSpaceGuid.PcdFvBaseAddress
   gArmTokenSpaceGuid.PcdFvSize
   gEmbeddedTokenSpaceGuid.PcdPrePiCpuIoSize
+
+[BuildOptions]
+  GCC:*_*_AARCH64_CC_FLAGS = -fno-stack-protector
