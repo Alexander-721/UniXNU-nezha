@@ -1,132 +1,226 @@
-<!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
-
-<p align="center">
-  English | <a href="README.zh-CN.md">简体中文</a>
-</p>
-
 # YouNiXNU Device Tree — Xiaomi 17 Ultra (`nezha`)
 
-Device tree, platform layer, UEFI firmware, kernel/userspace drivers, and host packaging toolchain for running **iOS 27.0.1 (`24A446`, arm64e, 4 KiB pages)** on the **Xiaomi 17 Ultra** (`nezha`, Qualcomm Snapdragon 8 Elite Gen 5 / **SM8850**, Adreno 840) using [YouNiXNU](https://github.com/YouNiXNU/docs).
+[中文说明 (README.zh-CN.md)](README.zh-CN.md)
 
-Target: `uni_nezha-ios27-reference` (`arm64e`, 4 KiB pages).
+Device tree, board drivers, userspace HAL/Metal/codec stack, UEFI firmware, and packaging toolkit for running **iOS 27.0.1 (`24A446`, arm64e, 4 KiB pages)** on the **Xiaomi 17 Ultra (`nezha`, Qualcomm Snapdragon 8 Elite Gen 5 / SM8850)** under [YouNiXNU](https://github.com/YouNiXNU/docs) without repartitioning Android HyperOS.
 
-> **Scope**: This is a source-only hardware port. Apple OS/SystemOS/KernelCache images and Xiaomi 17 Ultra vendor firmware (`proprietary-files.txt`) are supplied locally by the device owner. Apple ID and App Store account authentication services are out of scope.
+## Hardware Support Matrix
 
-## Hardware Support
+| Subsystem | Hardware | Implementation | Status |
+| --- | --- | --- | --- |
+| SoC & CPU | Qualcomm SM8850 (6+2 Oryon, 8 cores) | PSCI 1.1 core + OSI cluster sleep (`0x01000054`), Canoe WALT governor | Working |
+| Display & Touch | 1200×2608 120 Hz OLED, Goodix/HID | DPU zero-copy direct scanout, SDR gamma backlight, multitouch + volume/power keys | Working |
+| GPU & Metal | Qualcomm Adreno 840 (`a840`) | Native Metal V2 (`AIR -> NIR -> IR3 -> Gen8 PM4`), HWCG, 160 MHz idle DCVS, WebGL 2.0 | Working |
+| Video Codec | Qualcomm Iris VPU 4.0 | Hardware H.264/HEVC decode & HEVC encode (`VPU4` + `H264H7.videoencoder`) | Working |
+| Storage | UFS 4.1 (LUN 0, 4 KiB LBA) | `ShengUfs` extent-bounded pinned-file root (`SHNGROOT`), persistent APFS Data, `VROOTB01` | Working |
+| Wireless | Qualcomm WCN7860 (Peach) | Native Wi-Fi 7 (`NezhaWcn7860`) + Bluetooth (`QcaBluetooth`) | Working |
+| Cellular & GNSS | SM8850 Modem + IPA v5.5 | `QcomBaseband` (`NBARCH01` archive, QMI/RMTFS/IPA) + GNSS provider | Working |
+| Audio | LPASS ADSP + TAS25xx + WCD9395 | AudioReach GPR/APM/PRM, ACDB graph extraction, stereo speaker & mic capture, `NezhaAudio27.driver` | Working |
+| Camera | OVX10500U + OV50M + S5KJN5 + S5KHPE | Quad-lens CAMSS/CSIPHY2.4/CCI/IFE + Metal ISP (`libNezhaCamera27.dylib`) | Working |
+| Sensors & Haptics | SSC + TCS3760 + IMU + Linear Motor | Native SSC sensor bridge (`__nezsensor`) + haptics engine (`NezhaHaptics27`) | Working |
+| Power & Thermal | PMIC SPMI v8 + Gen4 ADC + SC8585 | Telemetry, JEITA/CCCV buck control, low idle power (`~-90 mA`) | Working |
+| Bootloader | EDK2 + DarwinBoot | `uefi/nezhaPkg` (`NezhaBootShim` + `SILICIUM_UEFI.fd`), RAM boot & pinned-UFS boot | Working |
 
-| Subsystem | Status | Notes |
-| --- | --- | --- |
-| UEFI & Dual-Boot | Working | EDK2 `uefi/nezhaPkg` + `uefi/DarwinBootPkg` (13 GiB RAM window, 5 MiB baseband region) with `NezhaPinnedBootDxe` and non-destructive pinned-file dual-boot alongside Android HyperOS |
-| CPU & Power Management | Working | All 8 SM8850 cores, native arm64e PAC, PSCI 1.1 core & OSI cluster retention (`0x01000054`), 6+2 WALT governor, 18-level DVFS |
-| Memory & Storage | Working | 13 GiB RAM map, isolated SMMU banks, read-only verified UFS root, 128 GiB persistent APFS Data pinned file |
-| GPU (Adreno 840) | Working | Native Metal V2 (`AIR -> NIR -> IR3 -> Gen8 PM4`), hardware IRQ 332, `HWCG` + 160 MHz idle DCVS, NEON `YCbCr -> RGBA8`, CoreImage stitched DAG support, Safari WebGL 2.0 |
-| Display & Touch | Working | SM8850 DPU zero-copy direct scanout (120.2 Hz PLL), brightness & ALS, multi-touch HID, native kernel Consumer Control (`0x0c/0x01`) volume & power keys |
-| Video Codec (Iris VPU 4.0) | Working | Hardware H.264/HEVC decode & HEVC encode (`AVD`/`HEVCH8`), system VideoToolbox HEIC encoder (`H264H7.videoencoder`) |
-| Camera | Working | Metal Compute ISP; rear `0.6x` JN5 / `1x` OVX10500U / `3.2x` HPE + front `OV50M`, `AK7316`/`SEM1218S` AF, `PMH0101` flash & 10-step torch |
-| Wi-Fi 7 (`WCN7860`) | Working | `ath12k` Peach HW2.0, 2.4/5 GHz 160 MHz 802.11be MCS 13 (2882.3 Mbps PHY), dynamic `STA PS`, `NezhaNetHeal` |
-| Cellular & Audio | Working | SM8850 QRTR/QMI/IPA dual-SIM VoLTE voice, SMS, and data (when baseband image is provided); AudioReach DSP + TAS amps (speaker, earpiece, microphone PCM) |
-| Bluetooth, GNSS & Sensors | Working | WCN7860 GENI UART Bluetooth (3.2 Mbps), QMI LOC GNSS (`NezhaLocation`), `LSM6DSV` CoreMotion, `TCS3760` proximity, `HAP530` haptics, `SC8585` fast charge |
-| System Services | Working | Persistent LaunchServices `.csstore` & `IconsCache`, Home Screen widgets, Dynamic Island, `AppSync27`, `SoftwareAES`, `AppleKeyStoreState`, `NezhaMiniAcm` |
+## Repository Structure
 
-## Repository Layout
+```text
+.
+├── BoardConfig.toml          # Board boot arguments, memory map, and packaging defaults
+├── device.toml               # YouNiXNU device manifest & kernel integration rules
+├── products.toml             # YouNiXNU product definitions (uni_nezha-ios27-reference)
+├── proprietary-files.txt     # Exact stock Xiaomi 17 Ultra & Apple IPSW input inventory
+├── local_manifests/          # Repo manifest for YouNiXNU workspace initialization
+├── profiles/                 # iOS 27.0.1 (24A446) OS profile and kernel symbol anchors
+├── soc/                      # Qualcomm SM8850 (Kaanapali) platform layer
+├── dts/ & adt/               # Device tree sources and ADT normalization configuration
+├── patches/                  # YouNiXNU kernel integration series (uck-12377)
+├── drivers/                  # Native kernel & userspace drivers (Adreno840, NativeMetalA840, Iris, Camera, USB, UFS, AppSync)
+├── package/                  # Board subsystems (Audio27, Baseband27, Bluetooth27, Camera, Haptics27, Power27, Sensors, Wcn7860)
+├── components/               # Modular component manifests
+├── uefi/                     # EDK2 nezhaPkg firmware & non-destructive dual-boot helper
+├── docs/                     # Architecture, dual-boot safety, and verification references
+└── tools/
+    ├── pinfile/              # Android pinned-file allocator, raw writer, and FIEMAP extent dumper
+    ├── prelink/              # Strict 38-component arm64e fileset prelinker
+    ├── trustcache/           # Multi-module TrustCache builder
+    ├── vroot/                # RSA-3072 owner VerifiedRoot (VROOT01 / VROOTB01) generator
+    └── package/              # End-to-end packaging pipeline:
+        ├── extract_android_firmware.py  # Read-only ADB extractor for all Xiaomi 17 Ultra vendor inputs
+        ├── pack_root.py                 # SHNGROOT root.img assembler (OS + SystemOS)
+        ├── pack_baseband.py             # NBARCH01 baseband.img packer (modem + IPA + EFS)
+        ├── pack_sensors.py              # 8 MiB __nezsensor ustar packer
+        ├── pack_camera.py               # Pure-Python ELF64 + Chromatix __nezcam & __nezaux packer
+        ├── pack_firmware.py             # 6-section firmware injector, ACDB graph builder, prelink & HMAC sealer
+        ├── pack_adt.py                  # Bootable Apple DeviceTree (kernel.macho.adt) finalizer
+        ├── pack_gpuaddon.py             # NGPUADD2 userspace overlay & TrustCache builder
+        ├── pack_ramdisk.py              # DBRDISK1 scratch-data.img packer
+        ├── pack_bootimg.py              # FAT32 payload.img & Android boot-final.img packer
+        ├── build_userland_macos.py      # macOS arm64e userspace driver & plugin compiler
+        ├── build_uefi.py                # Source-only EDK2 CLANGPDB UEFI builder
+        ├── extract_os_files.py          # Stock iOS 27 file extractor from decrypted OS.dmg
+        └── build_image.py               # Unified single-command image builder
+```
 
-| Path | Description |
-| --- | --- |
-| `device.toml`, `BoardConfig.toml`, `products.toml` | YouNiXNU device, board, kernel, DTB/ADT, and `uni_nezha` product definitions |
-| `local_manifests/` | `repo` local manifests (`nezha-kernel.xml` for full L1–L4 builds, `nezha.xml` for lightweight L1–L3 checks) |
-| `profiles/os/` | iOS 27.0.1 (`24A446`) OS profile, kconfig fragment, and ABI definitions |
-| `soc/` | Qualcomm SM8850 (Kaanapali) platform layer (`sm8850.dtsi`, `Sm8850SpmiV8`, `Sm8850Rpmh.c`, SoC configs and tests) |
-| `adt/`, `configs/`, `dts/` | Board DTS (`nezha.dts`), ADT generation pipeline (`adt/ios27.toml`), and kernel defconfig (`nezha_ios27_defconfig`) |
-| `package/` | Board kernel drivers (Audio, Baseband, Bluetooth, Camera, CPU/Thermal, GNSS, GPU/DPU, Haptics, Input, Iris VPU 4.0, Power, Sensors, Wi-Fi 7, SourceStorage) and LaunchDaemon templates (`package/daemons/`) |
-| `components/` | Standalone kernel components (`AppleKeyStoreState`, `PaganiHaptics`, `QcaBluetooth`, `QcomSscSensors`) |
-| `drivers/` | Kernel and userspace driver trees (`NativeMetalA840`, `Adreno840`, `AppSync27`, `IrisVideoDecoders`, `NezhaCamera27`, `NezhaCameraLS27`, `NezhaIsland27`, `NezhaNetHeal`, `NezhaLocation`, `GopFramebuffer`, `QcomXnuUsbDebug`, `RamBlock`, `ShengUfs`, `SoftwareAES`) |
-| `patches/xnu-12377/` | Device-scope XNU kernel integration series (`series.toml`) on YouNiXNU `uck-12377` |
-| `uefi/` | Source-only EDK2 firmware (`nezhaPkg`, `DarwinBootPkg`, `NezhaPinnedBootDxe`) and Android slot switcher (`dualboot/nezha_ios_switch.c`) |
-| `tools/prelink/` | Compact fileset prelinker with reviewed 24A446 iPhone14,4 symbol fixture (no external reference kernel required) |
-| `tools/package/` | End-to-end packaging suite (`build_userland_macos.py`, `build_uefi.py`, `extract_os_files.py`, `pack_adt.py`, `pack_firmware.py`, `pack_gpuaddon.py`, `pack_bootimg.py`, `pack_ramdisk.py`, `build_image.py`, `seal_hmac.py`) |
-| `tools/vroot/`, `tools/trustcache/`, `tools/pinfile/` | Standalone host utilities for owner-signed root policies (`VROOTB01`), TrustCache v2, and pinned-file raw storage |
-| `scripts/`, `tests/` | Build helpers and host unit tests |
-| `docs/` | [Architecture](docs/ARCHITECTURE.md), [Dual-Boot](docs/DUALBOOT.md), and [Hardware Verification](docs/HARDWARE-VERIFICATION.md) |
+> **Redistribution Notice**: This repository contains **source code and build tooling only**. No Apple binaries, IPSW files, vendor proprietary firmware blobs, or device-specific keys/identifiers are included.
 
-## Quick Start
+## Build & Deployment Workflow
 
-### 1. Sync Workspace
+### Prerequisites
 
-```sh
-repo init -u https://github.com/YouNiXNU/manifest -b main -m default.xml
+- **Linux host (x86_64/arm64, e.g. Ubuntu 24.04 / WSL2)**: Python 3.11+, `openssl`, `mtools` (`mkfs.vfat`, `mcopy`), `clang`/`lld` (for UEFI), Android NDK (for `pinfile`), Python packages `capstone` and `pyfsapfs`.
+- **macOS host or runner (Xcode 16+ / iPhoneOS SDK)**: Required for compiling the XNU kernel (`m kernel`) and arm64e userspace components (`build_userland_macos.py`), and for decrypting Apple `.dmg.aea` images with `/usr/bin/aea`.
+- **Target device**: Rooted Xiaomi 17 Ultra (`nezha`) running HyperOS with unlocked bootloader and `adb` / `fastboot`.
+- **Apple donor IPSW**: Official `iPhone14,4` iOS 27.0.1 (`24A446`) IPSW.
+
+### Step 1: Extract Vendor Inputs from Your Xiaomi 17 Ultra
+
+Connect your rooted Xiaomi 17 Ultra over USB in Android HyperOS and extract all required vendor firmware, ACDB calibration, sensor registry, camera modules, and baseband firmware/EFS (strictly read-only):
+
+```bash
+python3 tools/package/extract_android_firmware.py \
+    --out-dir ./work/vendor-inputs
+```
+
+### Step 2: Prepare Apple Donor Images & Owner VerifiedRoot Key
+
+Decrypt the OS and Cryptex1,SystemOS images from your official `24A446` (`iPhone14,4`) IPSW on macOS, decompress `kernelcache.release.iphone14`, and copy the two IPSW `.trustcache` files.
+
+Generate your own RSA-3072 owner keypair and sign your `OS.dmg` and `SystemOS.dmg`:
+
+```bash
+python3 tools/vroot/make_ios27_vroot_bundle.py \
+    --gen-key \
+    --private-key ./work/keys/owner-private.pem \
+    --public-key ./work/keys/owner-public.pem \
+    --os-image ./work/donor/043-69531-664.dmg \
+    --systemos-image ./work/donor/043-70042-713.dmg \
+    --out-dir ./work/vroot
+```
+
+Assemble the `SHNGROOT` root image and the `NBARCH01` baseband archive:
+
+```bash
+python3 tools/package/pack_root.py \
+    --os-image ./work/donor/043-69531-664.dmg \
+    --systemos-image ./work/donor/043-70042-713.dmg \
+    --out ./work/images/root.img
+
+python3 tools/package/pack_baseband.py \
+    --baseband-dir ./work/vendor-inputs/baseband \
+    --out ./work/images/baseband.img
+```
+
+Create a clean APFS scratch Data seed on macOS and pack it to `DBRDISK1`:
+
+```bash
+hdiutil create -size 512m -fs APFS -volname Data -layout NONE -format UDRW ./work/data-seed.dmg
+python3 tools/package/pack_ramdisk.py pack \
+    --input ./work/data-seed.dmg \
+    --output ./work/images/scratch-data.img
+```
+
+### Step 3: Stage Pinned Files on Device & Dump Physical Extents
+
+Build `tools/pinfile/pinfile.c` for Android `arm64`, push it to `/data/local/tmp/pinfile`, allocate preallocated pinned files under `/data/unixnu/ios27/` (zero repartitioning), write `root.img` and `baseband.img` directly to their blocks with `pinfile rawwrite`, mark read-only images immutable (`chattr +i`), and export their exact UFS extent maps:
+
+```bash
+# On device (root shell):
+/data/local/tmp/pinfile extents /data/unixnu/ios27/root.img --json > root-extents.json
+/data/local/tmp/pinfile extents /data/unixnu/ios27/data.img --json > data-extents.json
+/data/local/tmp/pinfile extents /data/unixnu/ios27/baseband.img --json > baseband-extents.json
+/data/local/tmp/pinfile extents /data/unixnu/ios27/payload.img --json > payload-extents.json
+```
+
+See [docs/DUALBOOT.md](docs/DUALBOOT.md) for the complete pinned-file allocation and protection checklist.
+
+### Step 4: Build Kernel, Userspace Drivers, and UEFI from Source
+
+#### 4a. XNU Kernel & Base DeviceTree (macOS)
+
+```bash
+mkdir -p younixnu-ws && cd younixnu-ws
+repo init -u https://github.com/YouNiXNU/manifest.git -b main
 mkdir -p .repo/local_manifests
-curl -fsSL https://raw.githubusercontent.com/ht94911/UniXNU-nezha/main/local_manifests/nezha-kernel.xml   -o .repo/local_manifests/nezha-kernel.xml
-repo sync
-```
+cp /path/to/UniXNU-nezha/local_manifests/nezha.xml .repo/local_manifests/
+repo sync -j8
 
-### 2. Prepare Local Inputs
+# Embed your own RSA-3072 public key from Step 2
+cp /path/to/work/keys/owner-public.pem device/xiaomi/nezha/owner-public.pem
 
-1. Extract vendor firmware listed in `proprietary-files.txt` from your own Xiaomi 17 Ultra.
-2. Obtain and decrypt locally from the official iOS 27.0.1 (`24A446`, `iPhone14,4`) IPSW:
-   - `kernelcache.decompressed`
-   - Decrypted `OS` (`043-69531-664.dmg`) and `Cryptex1,SystemOS` (`043-70042-713.dmg`) raw APFS images
-   - IPSW TrustCaches (`043-69531-664.dmg.aea.trustcache`, `043-70042-713.dmg.aea.trustcache`)
-
-### 3. Generate Owner Root Key, Root Policy (`VROOTB01`), and Data Seed (`DBRDISK1`)
-
-Generate your device-owner RSA-3072 keypair and place the public key at `device/xiaomi/nezha/local/ios27-root-owner-public.pem` **before** building the kernel so the kernel trusts your signed `kernel.macho.vroot`:
-
-```sh
-python3 device/xiaomi/nezha/tools/vroot/make_ios27_vroot_bundle.py --gen-key   --private-key ./owner-priv.pem --public-key ./owner-pub.pem
-mkdir -p device/xiaomi/nezha/local
-cp ./owner-pub.pem device/xiaomi/nezha/local/ios27-root-owner-public.pem
-
-python3 device/xiaomi/nezha/tools/vroot/make_ios27_vroot_bundle.py   --private-key ./owner-priv.pem --public-key ./owner-pub.pem   --os-image /path/to/043-69531-664.dmg --systemos-image /path/to/043-70042-713.dmg   --out-dir ./vroot-out
-
-# Pack a sparse empty APFS Data volume (created via hdiutil on macOS) into DBRDISK1:
-python3 device/xiaomi/nezha/tools/package/pack_ramdisk.py pack   --input /path/to/data-seed.dmg --output ./scratch-data.img
-```
-
-### 4. Build ADT, Kernel, and All Userspace Modules (macOS, Xcode + iPhoneOS SDK)
-
-```sh
 source build/envsetup.sh
 lunch uni_nezha-ios27-reference
 m nothing
 m dtb
 m kernel-prep
 m kernel --usb-debug
-
-# Compile and 4 KiB ad-hoc sign all arm64e userspace components (including NativeAdrenoMetal.bundle):
-python3 device/xiaomi/nezha/tools/package/build_userland_macos.py   --work-dir ./userland-work   --out-dir ./userland-out
 ```
 
-`build_userland_macos.py` supports `--only <group>` / `--skip <group>` (for example splitting `metal` and the remaining groups across parallel jobs).
+Outputs:
+- `out/uni_nezha-ios27/global__reference/dtb/device-tree.normalized.adt`
+- `out/uni_nezha-ios27/global__reference/kernel/raw-kernel.macho`
 
-### 5. Build UEFI Firmware (Linux)
+#### 4b. arm64e Userspace Drivers & HAL Plugins (macOS)
 
-```sh
-python3 device/xiaomi/nezha/tools/package/build_uefi.py   --silicium-root /path/to/Mu-Silicium   --out-dir ./uefi-out
+```bash
+python3 tools/package/build_userland_macos.py \
+    --out-dir ./work/userland
 ```
 
-### 6. Package Bootable `payload.img` and `boot.img` (Linux)
+#### 4c. UEFI Firmware (Linux)
 
-Requires `python3` (with `capstone` for `tools/prelink/` and `pyfsapfs` for `--os-dmg`), `dosfstools` (`mkfs.vfat`), and `mtools` (`mmd`, `mcopy`, `mshowfat`).
-
-```sh
-python3 device/xiaomi/nezha/tools/package/build_image.py   --raw-kernel /path/to/mach.development.bcm2837.unstripped   --base-adt /path/to/device-tree.normalized.adt   --root-extents /path/to/root-extents.json   --data-extents /path/to/data-extents.json   --unique-chip-id <16-hex-nonzero-bytes>   --donor-kernelcache /path/to/kernelcache.decompressed   --vroot ./vroot-out/kernel.macho.vroot   --scratch-data ./scratch-data.img   --ipsw-trustcaches /path/to/043-69531-664.dmg.aea.trustcache /path/to/043-70042-713.dmg.aea.trustcache   --gpu-fw-dir /path/to/gpu-fw   --audio-fw-dir /path/to/audio-fw   --iris-fw /path/to/vpu33_4v.mbn   --userland-dir ./userland-out   --vendor-firmware-dir /path/to/vendor-bt-wifi-fw   --os-dmg /path/to/043-69531-664.dmg   --shim ./uefi-out/NezhaBootShim.bin   --uefi-fd ./uefi-out/SILICIUM_UEFI.fd   --allow-empty-optional   --out-dir ./out-image
+```bash
+python3 tools/package/build_uefi.py \
+    --out-dir ./work/uefi
 ```
 
-Notes:
-- **`--unique-chip-id`**: 16 hex characters representing 8 nonzero bytes (e.g. `a1b2c3d4e5f60708`). `AppleKeyStoreState` binds the persistent APFS Data keybag to this value; choose any 8 nonzero bytes for a fresh Data volume and reuse the same value on all subsequent boots of that volume.
-- **Stock OS files**: Pass `--os-dmg` (extracted automatically via `extract_os_files.py`) or a pre-extracted `--os-root` directory.
-- **Cellular baseband (optional)**: By default, `com.apple.CommCenter` is disabled when `/chosen/nezha-baseband` is inactive so Wi-Fi-only builds boot cleanly without a baseband image. Supplying `/chosen/nezha-baseband = 1` and baseband extents via `--chosen-json` enables `QcomBaseband` and automatically re-enables `CommCenter`.
-- **Optional userspace overlays**: Pass `--extra-userland <dir>` and repeatable `--patch-dylib OS_REL:ADDON_REL:DYLIB_PATH:weak|required` flags.
+### Step 5: Assemble the Complete Boot Image
 
-### 7. Non-Destructive Boot
+Run the unified packager to inject all 6 firmware sections (including ACDB audio graphs, sensor ustar, and camera CSIPHY/Chromatix profiles), perform strict 38-component prelink + HMAC sealing, finalize `kernel.macho.adt`, build `kernel.macho.gpuaddon` + `kernel.macho.trustcache`, and emit `boot-final.img` + `payload.img`:
 
-```sh
-fastboot boot ./out-image/image/boot.img
+```bash
+python3 tools/package/build_image.py \
+    --raw-kernel ./work/kernel/raw-kernel.macho \
+    --base-adt ./work/kernel/device-tree.normalized.adt \
+    --vendor-inputs ./work/vendor-inputs \
+    --donor-kernelcache ./work/donor/kernelcache.decompressed \
+    --os-dmg ./work/donor/043-69531-664.dmg \
+    --vroot ./work/vroot/kernel.macho.vroot \
+    --scratch-data ./work/images/scratch-data.img \
+    --ipsw-trustcaches \
+        ./work/donor/043-69531-664.dmg.aea.trustcache \
+        ./work/donor/043-70042-713.dmg.aea.trustcache \
+    --userland-dir ./work/userland \
+    --root-extents ./work/extents/root-extents.json \
+    --data-extents ./work/extents/data-extents.json \
+    --protected-extents ./work/extents/payload-extents.json \
+    --baseband-extents ./work/extents/baseband-extents.json \
+    --baseband-image ./work/images/baseband.img \
+    --shim ./work/uefi/NezhaBootShim.bin \
+    --uefi-fd ./work/uefi/SILICIUM_UEFI.fd \
+    --out-dir ./work/out
 ```
 
-Android partitions are never flashed or modified; rebooting returns directly to Android HyperOS. See [docs/DUALBOOT.md](docs/DUALBOOT.md) for pinned-file storage setup and optional inactive-slot (`boot_b`) booting.
+> **Note on Baseband**: Omit `--baseband-extents` and `--baseband-image` to build a Wi-Fi-only image; `pack_adt.py` automatically disables `/baseband` and `CommCenter` when cellular is not configured.
+>
+> **Note on Optional Overlays**: External userspace overlays or dylib injections can be layered cleanly via `--extra-userland DIR` and `--patch-dylib <path-in-os-root>:<dylib-install-path>` (repeatable).
 
-## References & License
+### Step 6: Non-Destructive Temporary Boot
 
-- [YouNiXNU Documentation](https://github.com/YouNiXNU/docs) · [YouNiXNU Manifest](https://github.com/YouNiXNU/manifest) · [UniXNU](https://github.com/UniXNU/UniXNU) · [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium)
-- Licensed under [BSD-2-Clause-Patent](LICENSE); third-party and upstream components retain their original licenses.
+Never flash `boot_a` or modify Android partitions. Boot directly into RAM:
+
+```bash
+adb reboot bootloader
+fastboot boot ./work/out/image/boot-final.img
+```
+
+Rebooting or shutting down returns cleanly to Android HyperOS.
+
+## Documentation
+
+- [Architecture Overview](docs/ARCHITECTURE.md)
+- [Non-Destructive Dual-Boot & Pinned Storage](docs/DUALBOOT.md)
+- [Hardware Verification Summary](docs/HARDWARE-VERIFICATION.md)
+
+## License
+
+Board integration code, packaging tools, and documentation are licensed under [BSD-2-Clause-Patent](LICENSE) (or the SPDX license declared in individual files).
