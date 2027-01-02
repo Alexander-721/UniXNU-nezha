@@ -1,58 +1,90 @@
-# Xiaomi 17 Ultra (nezha, SM8850) non-redistributable local inputs.
+# Xiaomi 17 Ultra (nezha / SM8850) non-redistributable local inputs.
 # ZERO Apple binaries and ZERO vendor proprietary firmware blobs are stored in Git.
-# Extract these files locally from your own Xiaomi 17 Ultra (HyperOS / Android) and
-# your own official Apple IPSW before running tools/package/build_image.py.
+#
+# Run `tools/package/extract_android_firmware.py` against a rooted Xiaomi 17 Ultra
+# running stock HyperOS to extract and organize all Android inputs automatically, and
+# extract the Apple donor images from your own official iOS 27.0.1 (24A446) IPSW.
 
-# --- 1. GPU Firmware (__DATA_CONST,__nezgfw -> 256 KiB PANDFW01) ---
-# Source on device: /vendor/firmware/
-gen80200_gmu.bin
-gen80200_sqe.fw
-gen80200_zap.mbn
+# --- 1. Adreno 840 GPU Firmware (__DATA_CONST,__nezgfw -> 256 KiB PANDFW01) ---
+/vendor/firmware/gen80200_gmu.bin
+/vendor/firmware/gen80200_sqe.fw
+/odm/firmware/gen80200_zap.mbn
 
-# --- 2. Video Codec Firmware (__DATA_CONST,__neziris -> 2.5 MiB NSNZIR40) ---
-# Source on device: /vendor/firmware_mnt/image/ or /vendor/firmware/
-vpu33_4v.mbn
+# --- 2. Iris VPU 4.0 Video Codec Firmware (__DATA_CONST,__neziris -> 2.5 MiB NSNZIR40) ---
+/odm/firmware/vpu40_2v.mbn
 
-# --- 3. Wi-Fi 7 & Bluetooth Firmware (staged under gpuaddon firmware/) ---
-# Source on device: /vendor/firmware/ and /vendor/firmware_mnt/image/
-firmware/qca/tmel_peach_20.elf
-firmware/qca/gngbtfw20.mbn
-firmware/qca/gngbtnv20.bin
-firmware/qca/gngbtnv20.b*
-firmware/qca/gngperifw20.mbn
-firmware/qca/gngperinv20.bin
-firmware/qca/gngperinv20.b*
-firmware/wcn7860/tmel_peach_20.elf
-firmware/wcn7860/peach/amss20.bin
-firmware/wcn7860/peach/aux_ucode20.elf
-firmware/wcn7860/peach/bd_p1.elf
-firmware/wcn7860/peach/phy_ucode20.elf
-firmware/wcn7860/peach/qdss_trace_config_v2.cfg
-firmware/wcn7860/peach/regdb_xiaomi.bin
+# --- 3. Audio ADSP, ACDB, and TAS25xx Calibration (__DATA_CONST,__nezaudio -> 34 MiB PANDFW01) ---
+# speaker.graph, capture.graph, and vi.graph are derived locally from Mi_acdb_cal.acdb
+# by tools/package/pack_firmware.py.
+/vendor/firmware_mnt/image/adsp.mdt
+/vendor/firmware_mnt/image/adsp.b*
+/vendor/firmware_mnt/image/adsp_dtb.mdt
+/vendor/firmware_mnt/image/adsp_dtb.b*
+/odm/etc/acdbdata/Mi/Mi_acdb_cal.acdb
+/odm/firmware/tismartpa_driver_tuning.bin
+/mnt/vendor/persist/audio/ti_calr.bin
+/mnt/vendor/persist/audio/calib_re
+/mnt/vendor/persist/audio/calib_re_r
+/mnt/vendor/persist/audio/amb_temp
+/mnt/vendor/persist/audio/amb_temp_r
 
-# --- 4. Audio / ADSP Firmware (__DATA_CONST,__nezaudio -> 34 MiB PANDFW01) ---
-# Source on device: /vendor/firmware_mnt/image/ and /vendor/etc/acdbdata/
-# Use package/audio27/tools/prepare_graph.py to generate speaker.graph / capture.graph / vi.graph
-adsp.mdt
-adsp.b00..adsp.b50
-adsp_dtb.mdt
-adsp_dtb.b00..adsp_dtb.b02
-tismartpa_driver_tuning.bin
-ti_calr.bin
-calib_re
-calib_re_r
-amb_temp
-amb_temp_r
+# --- 4. Wi-Fi 7 (WCN7860 Peach) & Bluetooth (QCA) Firmware (staged in gpuaddon firmware/) ---
+/vendor/firmware_mnt/image/tmel_peach_20.elf
+/vendor/firmware_mnt/image/peach/amss20.bin
+/vendor/firmware_mnt/image/peach/aux_ucode20.elf
+/vendor/firmware_mnt/image/peach/bd_p1.elf
+/vendor/firmware_mnt/image/peach/phy_ucode20.elf
+/vendor/firmware_mnt/image/peach/qdss_trace_config_v2.cfg
+/vendor/firmware_mnt/image/peach/regdb_xiaomi.bin
+/vendor/bt_firmware/image/gngbtfw20.mbn
+/vendor/bt_firmware/image/gngbtnv20.bin
+/vendor/bt_firmware/image/gngbtnv20.b*
+/vendor/bt_firmware/image/gngperifw20.mbn
+/vendor/bt_firmware/image/gngperinv20.bin
+/vendor/bt_firmware/image/gngperinv20.b*
 
 # --- 5. Sensors Calibration & Registry (__DATA_CONST,__nezsensor -> 8 MiB ustar) ---
-# Source on device: /mnt/vendor/persist/sensors/, /odm/etc/sensors/, /vendor/etc/sensors/
-# Packed locally with scripts/prepare-nezha-sensor-bundle.py
+# Packed locally by tools/package/pack_sensors.py along with the 5 Android ro.*/persist.* properties.
+/mnt/vendor/persist/sensors/
+/odm/etc/sensors/
+/vendor/etc/sensors/
 
-# --- 6. Camera Profiles (__DATA_CONST,__nezcam 128 KiB & __nezaux 192 KiB) ---
-# Built locally from owner's device camera sensor tables via scripts/pack-nezha27-camera-profile.py
-# and package/camera/tests/pack-aux.py
+# --- 6. Camera Kernel & Sensor Modules (__DATA_CONST,__nezcam 128 KiB & __nezaux 192 KiB) ---
+# Parsed and packed locally by tools/package/pack_camera.py.
+/vendor_dlkm/lib/modules/camera.ko
+/odm/lib64/camera/com.qti.sensormodule.nezha_semco_ovx10500u_wide_i.bin
+/odm/lib64/camera/com.qti.sensormodule.nezha_semco_ovx10500u_wide_as1_i.bin
+/odm/lib64/camera/com.qti.sensormodule.nezha_ofilm_ovx10500u_wide_ii.bin
+/odm/lib64/camera/com.qti.sensormodule.nezha_ofilm_ovx10500u_wide_as1_ii.bin
+/odm/lib64/camera/com.qti.sensormodule.nezha_sunny_ov50m_front_i.bin
+/odm/lib64/camera/com.qti.sensormodule.nezha_ofilm_s5kjn5_ultra_i.bin
+/odm/lib64/camera/com.qti.sensormodule.nezha_semco_s5khpe_tele_i.bin
 
-# --- 7. Apple iOS 27.0.1 (24A446, iPhone14,4) Donor Inputs ---
+# --- 7. Cellular Baseband & Owner EFS (baseband.img -> NBARCH01) ---
+# Packed locally by tools/package/pack_baseband.py.
+/vendor/modem_firmware/image/modem.mdt
+/vendor/modem_firmware/image/modem.b*
+/vendor/modem_firmware/image/modem_dtb.mdt
+/vendor/modem_firmware/image/modem_dtb.b*
+/vendor/modem_firmware/image/modemr.jsn
+/vendor/modem_firmware/image/modemuo.jsn
+/vendor/modem_firmware/image/qdsp6_oemsw.mbn
+/vendor/modem_firmware/image/qdsp6m.qdb
+/vendor/modem_firmware/image/kaanapali/qdsp6m.qdb
+/vendor/modem_firmware/image/modem_oem/
+/vendor/modem_firmware/image/modem_pr/
+/vendor/firmware_mnt/image/adspr.jsn
+/vendor/firmware_mnt/image/adsps.jsn
+/vendor/firmware_mnt/image/adspua.jsn
+/vendor/firmware_mnt/image/cdspr.jsn
+/vendor/firmware_mnt/image/fw_ipa_gsi_5.5_p.elf
+/vendor/firmware_mnt/image/ipa_fws.*
+/dev/block/by-name/fsc
+/dev/block/by-name/fsg
+/dev/block/by-name/modemst1
+/dev/block/by-name/modemst2
+
+# --- 8. Apple iOS 27.0.1 (24A446, iPhone14,4) Donor Inputs ---
 # Extracted locally by the owner from official Apple IPSW:
 #   - kernelcache.decompressed (decompressed from kernelcache.release.iphone14)
 #   - OS raw APFS image (043-69531-664.dmg, decrypted from .dmg.aea)

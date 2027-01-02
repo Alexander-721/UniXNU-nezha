@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Pack Xiaomi 17 Ultra (nezha) firmware sections, inject into raw XNU kernel,
-run strict 38-component fileset prelink (no reference kernel required), and seal HMAC.
+run strict 38-component fileset prelink, and seal static_if + HMAC.
 
-All inputs are local owner-extracted Xiaomi 17 Ultra firmware files and Apple iOS 27.0.1
-(24A446) decompressed kernelcache. Zero proprietary blobs are stored in this repository.
+Accepts either a unified --vendor-inputs directory (produced by extract_android_firmware.py)
+or individual firmware paths / --section-bin NAME=PATH overrides.
 """
 import argparse
 import hashlib
@@ -17,6 +17,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRELINK_DIR = REPO_ROOT / "tools" / "prelink"
+AUDIO_TOOLS_DIR = REPO_ROOT / "package" / "audio27" / "tools"
 SEAL_HMAC_PY = Path(__file__).resolve().with_name("seal_hmac.py")
 
 PRELINK_ROOTS = [
@@ -48,6 +49,65 @@ GPU_FW_FILES = (
     "gen80200_zap.mbn",
 )
 
+# Xiaomi 17 Ultra (Mi_acdb_cal.acdb) AudioReach graph key vectors
+AUDIO_GRAPH_SELECTIONS = {
+    "speaker.graph": (
+        2,
+        {
+            "gkv": {
+                "0xa1000000": "0xa1000001",
+                "0xa2000000": "0xa2000001",
+                "0xab000000": "0x1",
+                "0xac000000": "0xac000100",
+            },
+            "ckv": {"0xa4000000": "0x0"},
+            "tkv": {"0xa9000000": 2},
+            "hardware_tag": "0xc0000004",
+            "module_tags": {
+                "sh_ep": "0xc0000001",
+                "pcm_dec": "0xc000000e",
+                "pcm_conv": "0xc0000010",
+                "volume": "0xc000000d",
+                "spr": "0xc0000013",
+                "mfc": "0xc0000019",
+                "hw_ep": "0xc0000004",
+            },
+        },
+    ),
+    "capture.graph": (
+        1,
+        {
+            "gkv": {
+                "0xa3000000": "0xa3000001",
+                "0xab000000": "0x1",
+                "0xb1000000": "0xb1000001",
+            },
+            "ckv": {},
+            "tkv": {"0xa9000000": 1},
+            "hardware_tag": "0xc0000005",
+            "module_tags": {
+                "sh_ep": "0xc0000001",
+                "pcm_enc": "0xc000000f",
+                "pcm_conv": "0xc0000010",
+                "hw_ep": "0xc0000005",
+            },
+        },
+    ),
+    "vi.graph": (
+        2,
+        {
+            "gkv": {"0xa3000000": "0xa3000009"},
+            "ckv": {"0xa4000000": "0x0"},
+            "tkv": {"0xa9000000": 2},
+            "hardware_tag": "0xc0000005",
+            "module_tags": {
+                "hw_ep": "0xc0000005",
+                "ti_vi": "0xc0000028",
+            },
+        },
+    ),
+}
+
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -76,37 +136,77 @@ def pack_gpu_section(gpu_fw_dir: Path) -> bytes:
         if offset + len(data) > cap:
             raise ValueError(f"GPU firmware exceeds {cap} B slot at {name}")
         struct.pack_into("<48sQQ", pack, 16 + i * 64, name.encode(), offset, len(data))
-        pack[544 + i * 32:576 + i * 32] = hashlib.sha256(data).digest()
-        pack[offset:offset + len(data)] = data
+        pack[544 + i * 32 : 576 + i * 32] = hashlib.sha256(data).digest()
+        pack[offset : offset + len(data)] = data
         offset += (len(data) + 4095) & ~4095
     struct.pack_into("<Q", pack, 528, offset)
     return bytes(pack)
 
 
-def pack_audio_section(audio_dir: Path) -> bytes:
-    """Build 34 MiB __DATA_CONST,__nezaudio (PANDFW01, 4 KiB-aligned entries)."""
+def pack_audio_entries(entries: dict[str, bytes]) -> bytes:
+    """Pack up to 63 named audio inputs into 34 MiB __DATA_CONST,__nezaudio (PANDFW01)."""
     cap = 35651584
-    files = sorted(p for p in audio_dir.iterdir() if p.is_file())
-    if not files or len(files) > 63:
-        raise ValueError(f"Expected 1..63 audio firmware files in {audio_dir}, got {len(files)}")
+    names = sorted(entries.keys())
+    if not names or len(names) > 63:
+        raise ValueError(f"Expected 1..63 audio firmware entries, got {len(names)}")
     pack = bytearray(cap)
-    struct.pack_into("<8sII", pack, 0, b"PANDFW01", len(files), 0)
+    struct.pack_into("<8sII", pack, 0, b"PANDFW01", len(names), 0)
     offset = 4096
-    for i, p in enumerate(files):
-        name_b = p.name.encode("utf-8")
+    for i, name in enumerate(names):
+        name_b = name.encode("utf-8")
         if len(name_b) >= 48:
-            raise ValueError(f"Audio filename too long (>=48 B): {p.name}")
-        data = p.read_bytes()
+            raise ValueError(f"Audio filename too long (>=48 B): {name}")
+        data = entries[name]
         if offset + len(data) > cap:
-            raise ValueError(f"Audio firmware exceeds {cap} B slot at {p.name}")
+            raise ValueError(f"Audio firmware exceeds {cap} B slot at {name}")
         struct.pack_into("<48sQQ", pack, 16 + i * 64, name_b, offset, len(data))
-        pack[offset:offset + len(data)] = data
+        pack[offset : offset + len(data)] = data
         offset += (len(data) + 4095) & ~4095
     return bytes(pack)
 
 
+def pack_audio_section(audio_dir: Path) -> bytes:
+    """Build 34 MiB __DATA_CONST,__nezaudio from either a flat audio dir or vendor-inputs/audio/."""
+    entries: dict[str, bytes] = {}
+    if (audio_dir / "adsp").is_dir():
+        # Structured vendor-inputs/audio/ layout: adsp/, acdb/, tas/, cal/
+        for sub in ("adsp", "tas", "cal"):
+            sd = audio_dir / sub
+            if sd.is_dir():
+                for p in sorted(sd.iterdir()):
+                    if p.is_file():
+                        entries[p.name] = p.read_bytes()
+        acdb_path = audio_dir / "acdb" / "Mi_acdb_cal.acdb"
+        if not acdb_path.is_file():
+            raise FileNotFoundError(f"Missing Xiaomi ACDB calibration file: {acdb_path}")
+        if str(AUDIO_TOOLS_DIR) not in sys.path:
+            sys.path.insert(0, str(AUDIO_TOOLS_DIR))
+        import prepare_graph
+        for gname, (channels, sel) in AUDIO_GRAPH_SELECTIONS.items():
+            blob, _ = prepare_graph.container(acdb_path, sel, channels)
+            entries[gname] = blob
+    else:
+        for p in sorted(audio_dir.iterdir()):
+            if p.is_file() and not p.name.endswith(".acdb"):
+                entries[p.name] = p.read_bytes()
+        acdb_cands = sorted(audio_dir.glob("*.acdb"))
+        if acdb_cands and not all(k in entries for k in AUDIO_GRAPH_SELECTIONS):
+            if str(AUDIO_TOOLS_DIR) not in sys.path:
+                sys.path.insert(0, str(AUDIO_TOOLS_DIR))
+            import prepare_graph
+            for gname, (channels, sel) in AUDIO_GRAPH_SELECTIONS.items():
+                if gname not in entries:
+                    blob, _ = prepare_graph.container(acdb_cands[0], sel, channels)
+                    entries[gname] = blob
+
+    for req in ("adsp.mdt", "adsp_dtb.mdt", "speaker.graph", "capture.graph", "vi.graph", "tismartpa_driver_tuning.bin"):
+        if req not in entries:
+            raise ValueError(f"Audio inputs missing required entry: {req}")
+    return pack_audio_entries(entries)
+
+
 def pack_iris_section(iris_fw_path: Path) -> bytes:
-    """Build 2.5 MiB __DATA_CONST,__neziris (NSNZIR40 4 KiB header + vpu33_4v.mbn)."""
+    """Build 2.5 MiB __DATA_CONST,__neziris (NSNZIR40 4 KiB header + vpu40_2v.mbn)."""
     cap = 2621440
     if not iris_fw_path.is_file():
         raise FileNotFoundError(f"Missing Iris VPU firmware file: {iris_fw_path}")
@@ -115,7 +215,7 @@ def pack_iris_section(iris_fw_path: Path) -> bytes:
         raise ValueError(f"Iris VPU firmware ({len(fw)} B) exceeds {cap - 4096} B slot")
     pack = bytearray(cap)
     struct.pack_into("<8sIIII32s", pack, 0, b"NSNZIR40", 1, len(fw), 0, 0, hashlib.sha256(fw).digest())
-    pack[4096:4096 + len(fw)] = fw
+    pack[4096 : 4096 + len(fw)] = fw
     return bytes(pack)
 
 
@@ -140,9 +240,9 @@ def inject_sections(raw_kernel: Path, sections_data: dict[str, bytes], out_kerne
         if len(slots) != 1 or slots[0]["size"] != cap or (slots[0]["va"] % 4096) != 0:
             raise ValueError(f"Kernel missing or mismatched __DATA_CONST,{sec_name} slot: {slots}")
         off = img.offset(slots[0]["va"], cap)
-        if raw[off:off + cap] != bytes(cap):
+        if raw[off : off + cap] != bytes(cap):
             raise ValueError(f"Kernel section __DATA_CONST,{sec_name} is not zero-initialized")
-        raw[off:off + cap] = payload
+        raw[off : off + cap] = payload
         report["sections"][sec_name] = {
             "va": hex(slots[0]["va"]),
             "offset": hex(off),
@@ -185,7 +285,7 @@ def run_strict_prelink(kernel_with_fw: Path, donor_kc: Path, out_kernel: Path, p
     for root in PRELINK_ROOTS:
         cmd.extend(["--root", root])
     log_path = out_kernel.parent / "prelink.log"
-    print(f"[PRELINK] Running strict 38-component prelink (no reference kernel) -> {out_kernel}")
+    print(f"[PRELINK] Running strict 38-component prelink -> {out_kernel}")
     with log_path.open("w", encoding="utf-8") as lf:
         rc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT).returncode
     if rc != 0:
@@ -210,46 +310,75 @@ def parse_section_overrides(items: list[str]) -> dict[str, Path]:
     return out
 
 
-def main():
+def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--raw-kernel", type=Path, required=True, help="Unstripped raw native kernel from `m kernel --usb-debug`")
     p.add_argument("--donor-kernelcache", type=Path, required=True, help="Decompressed iPhone14,4 24A446 kernelcache")
     p.add_argument("--out-dir", type=Path, required=True, help="Output directory for kernel.macho + kernel.macho.crypto-hmac.json")
+    p.add_argument("--vendor-inputs", type=Path, help="Unified vendor-inputs directory from extract_android_firmware.py")
     p.add_argument("--gpu-fw-dir", type=Path, help="Directory with gen80200_gmu.bin, gen80200_sqe.fw, gen80200_zap.mbn")
-    p.add_argument("--audio-fw-dir", type=Path, help="Directory with ADSP/AudioReach files to pack into __nezaudio (PANDFW01)")
-    p.add_argument("--iris-fw", type=Path, help="Path to Iris VPU4 firmware (vpu33_4v.mbn) to pack into __neziris (NSNZIR40)")
-    p.add_argument("--section-bin", action="append", default=[], help="Pre-packed section override NAME=PATH (e.g. __nezsensor=/path/to/__nezsensor.bin)")
-    p.add_argument("--allow-empty-optional", action="store_true", help="Allow omitting optional sections (leave zeroed) for minimal bring-up")
+    p.add_argument("--audio-fw-dir", type=Path, help="Directory with ADSP/AudioReach/ACDB files for __nezaudio")
+    p.add_argument("--iris-fw", type=Path, help="Path to Iris VPU4 firmware (vpu40_2v.mbn) for __neziris")
+    p.add_argument("--sensors-dir", type=Path, help="Extracted Android sensors tree for __nezsensor")
+    p.add_argument("--camera-dir", type=Path, help="Extracted camera.ko + sensormodule.*.bin dir for __nezcam + __nezaux")
+    p.add_argument("--tele-variant", type=int, choices=[0, 1, 2], default=2, help="S5KHPE telephoto variant (default 2)")
+    p.add_argument("--section-bin", action="append", default=[], help="Pre-packed section override NAME=PATH")
+    p.add_argument("--allow-empty-optional", action="store_true", help="Allow omitting optional sections for minimal bring-up")
     p.add_argument("--kernel-args", default="", help="Final boot_args string for static_if/HMAC sealing")
     p.add_argument("--prelink-python", default=sys.executable, help="Python interpreter for XnuPrelink (needs capstone)")
     args = p.parse_args()
 
     overrides = parse_section_overrides(args.section_bin)
     sections_data: dict[str, bytes] = {}
+    vi = args.vendor_inputs
 
+    # 1. GPU (__nezgfw)
+    gpu_dir = args.gpu_fw_dir or (vi / "gpu" if vi and (vi / "gpu").is_dir() else None)
     if "__nezgfw" in overrides:
         sections_data["__nezgfw"] = overrides["__nezgfw"].read_bytes()
-    elif args.gpu_fw_dir:
-        sections_data["__nezgfw"] = pack_gpu_section(args.gpu_fw_dir)
+    elif gpu_dir:
+        sections_data["__nezgfw"] = pack_gpu_section(gpu_dir)
 
+    # 2. Audio (__nezaudio)
+    audio_dir = args.audio_fw_dir or (vi / "audio" if vi and (vi / "audio").is_dir() else None)
     if "__nezaudio" in overrides:
         sections_data["__nezaudio"] = overrides["__nezaudio"].read_bytes()
-    elif args.audio_fw_dir:
-        sections_data["__nezaudio"] = pack_audio_section(args.audio_fw_dir)
+    elif audio_dir:
+        sections_data["__nezaudio"] = pack_audio_section(audio_dir)
 
+    # 3. Iris VPU4 (__neziris)
+    iris_fw = args.iris_fw
+    if not iris_fw and vi and (vi / "iris" / "vpu40_2v.mbn").is_file():
+        iris_fw = vi / "iris" / "vpu40_2v.mbn"
     if "__neziris" in overrides:
         sections_data["__neziris"] = overrides["__neziris"].read_bytes()
-    elif args.iris_fw:
-        sections_data["__neziris"] = pack_iris_section(args.iris_fw)
+    elif iris_fw:
+        sections_data["__neziris"] = pack_iris_section(iris_fw)
 
-    for opt_name in ("__nezsensor", "__nezcam", "__nezaux"):
-        if opt_name in overrides:
-            sections_data[opt_name] = overrides[opt_name].read_bytes()
+    # 4. Sensors (__nezsensor)
+    sensors_dir = args.sensors_dir or (vi / "sensors" if vi and (vi / "sensors").is_dir() else None)
+    if "__nezsensor" in overrides:
+        sections_data["__nezsensor"] = overrides["__nezsensor"].read_bytes()
+    elif sensors_dir:
+        from pack_sensors import build_sensor_section
+        sections_data["__nezsensor"] = build_sensor_section(sensors_dir)
+
+    # 5. Camera (__nezcam, __nezaux)
+    camera_dir = args.camera_dir or (vi / "camera" if vi and (vi / "camera").is_dir() else None)
+    if "__nezcam" in overrides:
+        sections_data["__nezcam"] = overrides["__nezcam"].read_bytes()
+    if "__nezaux" in overrides:
+        sections_data["__nezaux"] = overrides["__nezaux"].read_bytes()
+    if camera_dir and ("__nezcam" not in sections_data or "__nezaux" not in sections_data):
+        from pack_camera import build_camera_sections
+        cam_bin, aux_bin = build_camera_sections(camera_dir, tele_variant=args.tele_variant)
+        sections_data.setdefault("__nezcam", cam_bin)
+        sections_data.setdefault("__nezaux", aux_bin)
 
     missing = [name for name, _ in SECTION_SPECS if name not in sections_data]
     if missing and not args.allow_empty_optional:
         raise SystemExit(
-            f"Missing firmware sections: {missing}. Provide raw firmware flags / --section-bin NAME=PATH, "
+            f"Missing firmware sections: {missing}. Provide --vendor-inputs DIR or individual flags / --section-bin NAME=PATH, "
             f"or pass --allow-empty-optional for minimal bring-up."
         )
     if missing:
@@ -278,7 +407,8 @@ def main():
     }
     (args.out_dir / "pack-firmware-summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

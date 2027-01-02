@@ -1,132 +1,226 @@
-<!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
+# YouNiXNU 设备树 — 小米 17 Ultra（`nezha`）
 
-<p align="center">
-  <a href="README.md">English</a> | 简体中文
-</p>
+[English Documentation (README.md)](README.md)
 
-# YouNiXNU 设备仓库 — 小米 17 Ultra（`nezha`）
+本仓库提供在 **小米 17 Ultra（`nezha`，高通骁龙 8 至尊版 Gen 5 / SM8850）** 上基于 [YouNiXNU](https://github.com/YouNiXNU/docs) 无损双启动 **iOS 27.0.1（`24A446`，arm64e，4 KiB 页）** 所需的完整设备树、内核与用户态驱动、UEFI 固件及端到端构建打包工具链。整个过程无需重新分区，完整保留原厂 Android HyperOS 系统与数据。
 
-基于 [YouNiXNU](https://github.com/YouNiXNU/docs/blob/main/zh/README.md) 架构，为 **小米 17 Ultra**（`nezha`，高通骁龙 8 至尊版 Gen 5 / **SM8850**，Adreno 840）提供 **iOS 27.0.1（`24A446`，`arm64e`，4 KiB 页）** 设备树、SoC 平台层、UEFI 固件、内核/用户态驱动及完整宿主机封包工具链。
+## 硬件支持状态
 
-目标产品：`uni_nezha-ios27-reference`（`arm64e`，4 KiB 页）。
-
-> **范围说明**：本仓库仅提供开源硬件移植代码与宿主机工具。苹果系统镜像（OS/SystemOS/KernelCache）与小米 17 Ultra 厂商固件（`proprietary-files.txt`）须由设备持有者在本地自行提取准备；Apple ID 与 App Store 账号鉴权服务不在本仓库范围内。
-
-## 硬件支持概览
-
-| 子系统 | 状态 | 说明 |
-| --- | --- | --- |
-| UEFI 与双系统 | 可用 | EDK2 `uefi/nezhaPkg` + `uefi/DarwinBootPkg`（13 GiB 内存窗口、5 MiB 基带区）与 `NezhaPinnedBootDxe`，与安卓 HyperOS 零分区改动钉住文件双系统共存 |
-| CPU 与电源管理 | 可用 | SM8850 全 8 核、原生 arm64e PAC、PSCI 1.1 单核与 OSI 簇级保持（`0x01000054`）、6+2 WALT 调度、18 档 DVFS |
-| 内存与存储 | 可用 | 13 GiB 内存映射、SMMU 隔离页表、只读校验 UFS 根卷、128 GiB 持久化 APFS Data 钉住文件 |
-| GPU（Adreno 840） | 可用 | 原生 Metal V2（`AIR -> NIR -> IR3 -> Gen8 PM4`）、硬件中断 332、`HWCG` + 160 MHz 空闲降频、NEON `YCbCr -> RGBA8`、CoreImage 拼接 DAG、Safari WebGL 2.0 |
-| 显示与触控 | 可用 | SM8850 DPU 零拷贝直出（120.2 Hz PLL）、背光与环境光、多点触控 HID、内核原生 Consumer Control（`0x0c/0x01`）音量与电源键 |
-| 视频编解码（Iris VPU 4.0） | 可用 | H.264/HEVC 硬件解码与 HEVC 硬件编码（`AVD`/`HEVCH8`）、系统级 VideoToolbox HEIC 编码插件（`H264H7.videoencoder`） |
-| 相机 | 可用 | Metal Compute ISP；后置 `0.6×` JN5 / `1×` OVX10500U / `3.2×` HPE + 前置 `OV50M`、`AK7316`/`SEM1218S` 对焦、`PMH0101` 闪光灯与 10 档手电筒 |
-| Wi-Fi 7（`WCN7860`） | 可用 | `ath12k` Peach HW2.0，2.4/5 GHz 160 MHz 802.11be MCS 13（2882.3 Mbps PHY）、动态 `STA PS`、`NezhaNetHeal` |
-| 蜂窝与音频 | 可用 | SM8850 QRTR/QMI/IPA 双卡 VoLTE 语音、短信与蜂窝数据（提供基带镜像时启用）；AudioReach DSP + TAS 功放（外放、听筒、麦克风 PCM） |
-| 蓝牙、定位与传感器 | 可用 | WCN7860 GENI UART 蓝牙（3.2 Mbps）、QMI LOC GNSS（`NezhaLocation`）、`LSM6DSV` CoreMotion、`TCS3760` 距离、`HAP530` 震动、`SC8585` 快充 |
-| 系统集成 | 可用 | 持久 LaunchServices `.csstore` 与 `IconsCache`、桌面小组件、灵动岛、`AppSync27`、`SoftwareAES`、`AppleKeyStoreState`、`NezhaMiniAcm` |
+| 子系统 | 硬件平台 | 实现说明 | 状态 |
+| --- | --- | --- | --- |
+| SoC 与 CPU | 高通 SM8850（6+2 Oryon，8 核） | PSCI 1.1 单核与 OSI 簇休眠（`0x01000054`），Canoe WALT 调频 | 已支持 |
+| 显示与触控 | 1200×2608 120 Hz OLED、Goodix/HID | DPU 零拷贝直出、SDR Gamma 背光曲线、多点触控与音量/电源键 | 已支持 |
+| GPU 与 Metal | 高通 Adreno 840（`a840`） | 原生 Metal V2（`AIR -> NIR -> IR3 -> Gen8 PM4`）、HWCG、160 MHz 静置降频、WebGL 2.0 | 已支持 |
+| 视频编解码 | 高通 Iris VPU 4.0 | 硬件 H.264/HEVC 解码与 HEVC 编码（`VPU4` + `H264H7.videoencoder`） | 已支持 |
+| 存储 | UFS 4.1（LUN 0，4 KiB LBA） | `ShengUfs` 物理块边界隔离的钉住文件根卷（`SHNGROOT`）、持久 APFS Data、`VROOTB01` | 已支持 |
+| 无线网络 | 高通 WCN7860（Peach） | 原生 Wi-Fi 7（`NezhaWcn7860`）与蓝牙（`QcaBluetooth`） | 已支持 |
+| 蜂窝基带与定位 | SM8850 Modem + IPA v5.5 | `QcomBaseband`（`NBARCH01` 归档、QMI/RMTFS/IPA）与 GNSS 定位服务 | 已支持 |
+| 音频 | LPASS ADSP + TAS25xx + WCD9395 | AudioReach GPR/APM/PRM、ACDB 音频图自动提取、立体声扬声器/麦克风、`NezhaAudio27.driver` | 已支持 |
+| 相机 | OVX10500U + OV50M + S5KJN5 + S5KHPE | 四摄 CAMSS/CSIPHY2.4/CCI/IFE 管线与 Metal ISP（`libNezhaCamera27.dylib`） | 已支持 |
+| 传感器与马达 | SSC + TCS3760 + IMU + 线性马达 | 原生 SSC 传感器桥接（`__nezsensor`）与触觉引擎（`NezhaHaptics27`） | 已支持 |
+| 电源与热管理 | PMIC SPMI v8 + Gen4 ADC + SC8585 | 电池/温度遥测、JEITA/CCCV 充放电控制、低静置功耗（约 `-90 mA`） | 已支持 |
+| 引导固件 | EDK2 + DarwinBoot | `uefi/nezhaPkg`（`NezhaBootShim` + `SILICIUM_UEFI.fd`），支持内存临启与 UFS 无电脑双启 | 已支持 |
 
 ## 仓库目录结构
 
-| 路径 | 说明 |
-| --- | --- |
-| `device.toml`、`BoardConfig.toml`、`products.toml` | YouNiXNU 设备、板级、内核、DTB/ADT 与 `uni_nezha` 产品定义 |
-| `local_manifests/` | `repo` 本地清单（`nezha-kernel.xml` 用于完整 L1–L4 构建，`nezha.xml` 用于轻量 L1–L3 校验） |
-| `profiles/os/` | iOS 27.0.1（`24A446`）OS Profile、内核配置片段与 ABI 定义 |
-| `soc/` | 高通 SM8850（Kaanapali）SoC 公共层（`sm8850.dtsi`、`Sm8850SpmiV8`、`Sm8850Rpmh.c`、配置与测试） |
-| `adt/`、`configs/`、`dts/` | 板级设备树（`nezha.dts`）、ADT 生成管线（`adt/ios27.toml`）与内核配置（`nezha_ios27_defconfig`） |
-| `package/` | 板级内核驱动（音频、基带、蓝牙、相机、CPU/温控、GNSS、GPU/DPU、震动、输入、Iris VPU 4.0、电源、传感器、Wi-Fi 7、SourceStorage）与 LaunchDaemon 模板（`package/daemons/`） |
-| `components/` | 独立内核组件（`AppleKeyStoreState`、`PaganiHaptics`、`QcaBluetooth`、`QcomSscSensors`） |
-| `drivers/` | 内核与用户态驱动源码（`NativeMetalA840`、`Adreno840`、`AppSync27`、`IrisVideoDecoders`、`NezhaCamera27`、`NezhaCameraLS27`、`NezhaIsland27`、`NezhaNetHeal`、`NezhaLocation`、`GopFramebuffer`、`QcomXnuUsbDebug`、`RamBlock`、`ShengUfs`、`SoftwareAES`） |
-| `patches/xnu-12377/` | 基于 YouNiXNU `uck-12377` 的设备级 XNU 内核适配序列（`series.toml`） |
-| `uefi/` | 纯源码 EDK2 固件（`nezhaPkg`、`DarwinBootPkg`、`NezhaPinnedBootDxe`）与安卓端切槽工具（`dualboot/nezha_ios_switch.c`） |
-| `tools/prelink/` | 紧凑 Fileset 预链接工具与经审核的 24A446 iPhone14,4 符号表（无需外部参考内核） |
-| `tools/package/` | 端到端封包与构建工具链（`build_userland_macos.py`、`build_uefi.py`、`extract_os_files.py`、`pack_adt.py`、`pack_firmware.py`、`pack_gpuaddon.py`、`pack_bootimg.py`、`pack_ramdisk.py`、`build_image.py`、`seal_hmac.py`） |
-| `tools/vroot/`、`tools/trustcache/`、`tools/pinfile/` | 独立宿主机工具：自有根策略签发（`VROOTB01`）、TrustCache v2 与钉住文件块读写 |
-| `scripts/`、`tests/` | 构建辅助脚本与宿主机单元测试 |
-| `docs/` | [系统架构](docs/ARCHITECTURE.md)、[双系统方案](docs/DUALBOOT.md)、[硬件验证记录](docs/HARDWARE-VERIFICATION.md) |
+```text
+.
+├── BoardConfig.toml          # 板级启动参数、内存布局与打包默认配置
+├── device.toml               # YouNiXNU 设备清单与内核构建集成定义
+├── products.toml             # YouNiXNU 产品定义（uni_nezha-ios27-reference）
+├── proprietary-files.txt     # 小米 17 Ultra 原厂安卓与 Apple IPSW 本地输入清单
+├── local_manifests/          # YouNiXNU repo 工作区清单
+├── profiles/                 # iOS 27.0.1（24A446）系统画像与符号锚点
+├── soc/                      # 高通 SM8850（Kaanapali）平台公共层
+├── dts/ & adt/               # 设备树源码与 ADT 规范化配置
+├── patches/                  # YouNiXNU 内核集成层（uck-12377）
+├── drivers/                  # 原生内核与用户态驱动（Adreno840、NativeMetalA840、Iris、Camera、USB、UFS、AppSync）
+├── package/                  # 板级子系统驱动（Audio27、Baseband27、Bluetooth27、Camera、Haptics27、Power27、Sensors、Wcn7860）
+├── components/               # 模块化组件清单
+├── uefi/                     # EDK2 nezhaPkg 固件源码与无损双启切换工具
+├── docs/                     # 架构说明、无损双启规范与真机验证记录
+└── tools/
+    ├── pinfile/              # 安卓钉住文件分配、裸块写入与 FIEMAP 物理块导出工具
+    ├── prelink/              # 严格 38 组件 arm64e fileset 预链接器
+    ├── trustcache/           # 多模块 TrustCache 生成器
+    ├── vroot/                # RSA-3072 机主 VerifiedRoot（VROOT01 / VROOTB01）签发工具
+    └── package/              # 统一端到端打包工具集：
+        ├── extract_android_firmware.py  # 通过只读 ADB 一键提取小米 17 Ultra 全部原厂原料
+        ├── pack_root.py                 # SHNGROOT 根卷（root.img）装配器
+        ├── pack_baseband.py             # NBARCH01 基带归档（baseband.img）打包器
+        ├── pack_sensors.py              # 8 MiB __nezsensor 传感器 ustar 打包器
+        ├── pack_camera.py               # 纯 Python ELF64 + Chromatix 相机固件（__nezcam / __nezaux）打包器
+        ├── pack_firmware.py             # 6 段固件注入、ACDB 音频图提取、严格预链接与 HMAC 封签
+        ├── pack_adt.py                  # 可启动 Apple DeviceTree（kernel.macho.adt）生成器
+        ├── pack_gpuaddon.py             # NGPUADD2 用户态叠加包与 TrustCache 构建器
+        ├── pack_ramdisk.py              # DBRDISK1 初始 Data 种子（scratch-data.img）打包器
+        ├── pack_bootimg.py              # FAT32 payload.img 与 Android boot-final.img 打包器
+        ├── build_userland_macos.py      # macOS arm64e 用户态驱动与插件编译器
+        ├── build_uefi.py                # 纯源码 EDK2 CLANGPDB UEFI 编译器
+        ├── extract_os_files.py          # 从已解密 OS.dmg 提取所需原生系统文件
+        └── build_image.py               # 一键式全流程镜像组装入口
+```
 
-## 快速开始
+> **合规声明**：本仓库**仅包含源代码与构建工具**，不包含任何 Apple 二进制/IPSW、高通或小米私有固件、设备密钥或个人身份数据。所有闭源固件与系统镜像均由机主从自己的手机和官方 IPSW 在本地提取生成。
 
-### 1. 同步工作区
+## 从零构建与部署流程
 
-```sh
-repo init -u https://github.com/YouNiXNU/manifest -b main -m default.xml
+### 环境准备
+
+- **Linux 宿主（x86_64/arm64，如 Ubuntu 24.04 / WSL2）**：Python 3.11+、`openssl`、`mtools`（`mkfs.vfat`、`mcopy`）、`clang`/`lld`（编译 UEFI）、Android NDK（编译 `pinfile`），Python 依赖 `capstone` 与 `pyfsapfs`。
+- **macOS 宿主或 CI runner（Xcode 16+ / iPhoneOS SDK）**：用于编译 XNU 内核（`m kernel`）、编译 arm64e 用户态驱动（`build_userland_macos.py`），以及使用 `/usr/bin/aea` 解密官方 `.dmg.aea` 镜像。
+- **目标设备**：已解锁 Bootloader 并具备 root 权限的小米 17 Ultra（`nezha`），电脑端已配置 `adb` 与 `fastboot`。
+- **官方 IPSW**：`iPhone14,4` 的 iOS 27.0.1（`24A446`）官方恢复固件。
+
+### 第一步：从小米 17 Ultra 提取原厂安卓原料
+
+将手机保持在原厂 HyperOS 安卓系统并连接 USB，运行只读提取工具，自动抓取并整理全部 GPU、VPU4、音频 ADSP/ACDB/校准、Wi-Fi 7、蓝牙、传感器、相机及基带/EFS 原料：
+
+```bash
+python3 tools/package/extract_android_firmware.py \
+    --out-dir ./work/vendor-inputs
+```
+
+### 第二步：准备 Apple 系统镜像与机主签名策略
+
+在 macOS 上解密 `24A446`（`iPhone14,4`）IPSW 中的 OS 与 Cryptex1,SystemOS 镜像，解压 `kernelcache.release.iphone14`，并保留两份 IPSW `.trustcache` 文件。
+
+生成属于你自己的 RSA-3072 密钥对并签发 `OS.vroot`、`SystemOS.vroot` 与 `kernel.macho.vroot`：
+
+```bash
+python3 tools/vroot/make_ios27_vroot_bundle.py \
+    --gen-key \
+    --private-key ./work/keys/owner-private.pem \
+    --public-key ./work/keys/owner-public.pem \
+    --os-image ./work/donor/043-69531-664.dmg \
+    --systemos-image ./work/donor/043-70042-713.dmg \
+    --out-dir ./work/vroot
+```
+
+组装 `SHNGROOT` 根卷镜像与 `NBARCH01` 基带归档镜像：
+
+```bash
+python3 tools/package/pack_root.py \
+    --os-image ./work/donor/043-69531-664.dmg \
+    --systemos-image ./work/donor/043-70042-713.dmg \
+    --out ./work/images/root.img
+
+python3 tools/package/pack_baseband.py \
+    --baseband-dir ./work/vendor-inputs/baseband \
+    --out ./work/images/baseband.img
+```
+
+在 macOS 上生成空白 APFS 初始 Data 种子并打包为 `DBRDISK1`：
+
+```bash
+hdiutil create -size 512m -fs APFS -volname Data -layout NONE -format UDRW ./work/data-seed.dmg
+python3 tools/package/pack_ramdisk.py pack \
+    --input ./work/data-seed.dmg \
+    --output ./work/images/scratch-data.img
+```
+
+### 第三步：在手机端创建钉住文件并导出物理块映射
+
+编译 `tools/pinfile/pinfile.c` 并推送至 `/data/local/tmp/pinfile`，在 `/data/unixnu/ios27/` 下预分配钉住文件（不动任何安卓分区），通过 `pinfile rawwrite` 将 `root.img` 与 `baseband.img` 写入各自物理块，对只读镜像设置不可变属性（`chattr +i`），并导出物理块表：
+
+```bash
+# 在手机 root shell 中执行：
+/data/local/tmp/pinfile extents /data/unixnu/ios27/root.img --json > root-extents.json
+/data/local/tmp/pinfile extents /data/unixnu/ios27/data.img --json > data-extents.json
+/data/local/tmp/pinfile extents /data/unixnu/ios27/baseband.img --json > baseband-extents.json
+/data/local/tmp/pinfile extents /data/unixnu/ios27/payload.img --json > payload-extents.json
+```
+
+完整的钉住文件分配与安全保护规范请参阅 [docs/DUALBOOT.md](docs/DUALBOOT.md)。
+
+### 第四步：从源码编译内核、用户态驱动与 UEFI
+
+#### 4.1 编译 XNU 内核与基础设备树（macOS）
+
+```bash
+mkdir -p younixnu-ws && cd younixnu-ws
+repo init -u https://github.com/YouNiXNU/manifest.git -b main
 mkdir -p .repo/local_manifests
-curl -fsSL https://raw.githubusercontent.com/ht94911/UniXNU-nezha/main/local_manifests/nezha-kernel.xml   -o .repo/local_manifests/nezha-kernel.xml
-repo sync
-```
+cp /path/to/UniXNU-nezha/local_manifests/nezha.xml .repo/local_manifests/
+repo sync -j8
 
-### 2. 准备本地输入
+# 嵌入第二步生成的机主 RSA-3072 公钥
+cp /path/to/work/keys/owner-public.pem device/xiaomi/nezha/owner-public.pem
 
-1. 从自有小米 17 Ultra 提取 `proprietary-files.txt` 列出的厂商固件。
-2. 从官方 iOS 27.0.1（`24A446`，`iPhone14,4`）IPSW 本地解包并解密：
-   - `kernelcache.decompressed`
-   - 已解密的 `OS`（`043-69531-664.dmg`）与 `Cryptex1,SystemOS`（`043-70042-713.dmg`）原始 APFS 镜像
-   - IPSW TrustCache（`043-69531-664.dmg.aea.trustcache`、`043-70042-713.dmg.aea.trustcache`）
-
-### 3. 生成自有根密钥、根策略（`VROOTB01`）与 Data Seed（`DBRDISK1`）
-
-先生成设备持有者 RSA-3072 密钥对，并**在编译内核前**将公钥放到 `device/xiaomi/nezha/local/ios27-root-owner-public.pem`，使内核信任你签发的 `kernel.macho.vroot`：
-
-```sh
-python3 device/xiaomi/nezha/tools/vroot/make_ios27_vroot_bundle.py --gen-key   --private-key ./owner-priv.pem --public-key ./owner-pub.pem
-mkdir -p device/xiaomi/nezha/local
-cp ./owner-pub.pem device/xiaomi/nezha/local/ios27-root-owner-public.pem
-
-python3 device/xiaomi/nezha/tools/vroot/make_ios27_vroot_bundle.py   --private-key ./owner-priv.pem --public-key ./owner-pub.pem   --os-image /path/to/043-69531-664.dmg --systemos-image /path/to/043-70042-713.dmg   --out-dir ./vroot-out
-
-# 将空稀疏 APFS Data 卷（在 macOS 上用 hdiutil 创建）打包为 DBRDISK1：
-python3 device/xiaomi/nezha/tools/package/pack_ramdisk.py pack   --input /path/to/data-seed.dmg --output ./scratch-data.img
-```
-
-### 4. 构建 ADT、内核与全部用户态模块（macOS，Xcode + iPhoneOS SDK）
-
-```sh
 source build/envsetup.sh
 lunch uni_nezha-ios27-reference
 m nothing
 m dtb
 m kernel-prep
 m kernel --usb-debug
-
-# 编译并 4 KiB ad-hoc 签名全部 arm64e 用户态组件（含 NativeAdrenoMetal.bundle）：
-python3 device/xiaomi/nezha/tools/package/build_userland_macos.py   --work-dir ./userland-work   --out-dir ./userland-out
 ```
 
-`build_userland_macos.py` 支持 `--only <group>` / `--skip <group>`（可将 `metal` 与其余用户态分组并行构建）。
+生成产物：
+- `out/uni_nezha-ios27/global__reference/dtb/device-tree.normalized.adt`
+- `out/uni_nezha-ios27/global__reference/kernel/raw-kernel.macho`
 
-### 5. 构建 UEFI 固件（Linux）
+#### 4.2 编译 arm64e 用户态驱动与 HAL 插件（macOS）
 
-```sh
-python3 device/xiaomi/nezha/tools/package/build_uefi.py   --silicium-root /path/to/Mu-Silicium   --out-dir ./uefi-out
+```bash
+python3 tools/package/build_userland_macos.py \
+    --out-dir ./work/userland
 ```
 
-### 6. 封包可启动 `payload.img` 与 `boot.img`（Linux）
+#### 4.3 编译 UEFI 固件（Linux）
 
-依赖 `python3`（`tools/prelink/` 需 `capstone`，`--os-dmg` 需 `pyfsapfs`）、`dosfstools`（`mkfs.vfat`）与 `mtools`（`mmd`、`mcopy`、`mshowfat`）。
-
-```sh
-python3 device/xiaomi/nezha/tools/package/build_image.py   --raw-kernel /path/to/mach.development.bcm2837.unstripped   --base-adt /path/to/device-tree.normalized.adt   --root-extents /path/to/root-extents.json   --data-extents /path/to/data-extents.json   --unique-chip-id <16位十六进制非零字节>   --donor-kernelcache /path/to/kernelcache.decompressed   --vroot ./vroot-out/kernel.macho.vroot   --scratch-data ./scratch-data.img   --ipsw-trustcaches /path/to/043-69531-664.dmg.aea.trustcache /path/to/043-70042-713.dmg.aea.trustcache   --gpu-fw-dir /path/to/gpu-fw   --audio-fw-dir /path/to/audio-fw   --iris-fw /path/to/vpu33_4v.mbn   --userland-dir ./userland-out   --vendor-firmware-dir /path/to/vendor-bt-wifi-fw   --os-dmg /path/to/043-69531-664.dmg   --shim ./uefi-out/NezhaBootShim.bin   --uefi-fd ./uefi-out/SILICIUM_UEFI.fd   --allow-empty-optional   --out-dir ./out-image
+```bash
+python3 tools/package/build_uefi.py \
+    --out-dir ./work/uefi
 ```
 
-说明：
-- **`--unique-chip-id`**：16 位十六进制（8 个非零字节，例如 `a1b2c3d4e5f60708`）。`AppleKeyStoreState` 会将该值与持久 APFS Data 卷密钥袋绑定；全新 Data 卷可任选 8 个非零字节，后续每次启动同一 Data 卷须保持同一值。
-- **原版 OS 文件**：可直接传 `--os-dmg`（由 `extract_os_files.py` 自动提取所需文件），或传已提取的 `--os-root` 目录。
-- **蜂窝基带（可选）**：未通过 `--chosen-json` 启用 `/chosen/nezha-baseband = 1` 时，默认会禁用 `com.apple.CommCenter` 且不声明 `/baseband`，确保纯 Wi-Fi 构建顺畅启动；启用 `/chosen/nezha-baseband = 1` 并提供基带 extent 后，内核会自动放行 `CommCenter` 并启用蜂窝功能。
-- **扩展用户态覆盖**：可通过 `--extra-userland <dir>` 与可重复的 `--patch-dylib OS_REL:ADDON_REL:DYLIB_PATH:weak|required` 叠加额外用户态模块。
+### 第五步：一键组装完整启动镜像
 
-### 7. 零刷写临时启动
+执行统一打包入口，自动完成 6 个内核固件段打包（含 ACDB 音频图、传感器 ustar、相机 CSIPHY/Chromatix 模组）、严格 38 组件预链接、HMAC 封签、设备树补全、用户态叠加与 TrustCache 构建，最终输出 `boot-final.img` 与 `payload.img`：
 
-```sh
-fastboot boot ./out-image/image/boot.img
+```bash
+python3 tools/package/build_image.py \
+    --raw-kernel ./work/kernel/raw-kernel.macho \
+    --base-adt ./work/kernel/device-tree.normalized.adt \
+    --vendor-inputs ./work/vendor-inputs \
+    --donor-kernelcache ./work/donor/kernelcache.decompressed \
+    --os-dmg ./work/donor/043-69531-664.dmg \
+    --vroot ./work/vroot/kernel.macho.vroot \
+    --scratch-data ./work/images/scratch-data.img \
+    --ipsw-trustcaches \
+        ./work/donor/043-69531-664.dmg.aea.trustcache \
+        ./work/donor/043-70042-713.dmg.aea.trustcache \
+    --userland-dir ./work/userland \
+    --root-extents ./work/extents/root-extents.json \
+    --data-extents ./work/extents/data-extents.json \
+    --protected-extents ./work/extents/payload-extents.json \
+    --baseband-extents ./work/extents/baseband-extents.json \
+    --baseband-image ./work/images/baseband.img \
+    --shim ./work/uefi/NezhaBootShim.bin \
+    --uefi-fd ./work/uefi/SILICIUM_UEFI.fd \
+    --out-dir ./work/out
 ```
 
-整个流程不刷写、不修改任何安卓分区，重启即可直接回到安卓 HyperOS。钉住文件部署及可选非活动槽（`boot_b`）启动说明见 [docs/DUALBOOT.md](docs/DUALBOOT.md)。
+> **基带开关说明**：如仅需 Wi-Fi 环境，省略 `--baseband-extents` 与 `--baseband-image` 即可，`pack_adt.py` 会自动关闭 `/baseband` 与 `CommCenter` 配置。
+>
+> **扩展用户态叠加说明**：如需叠加额外的第三方用户态组件或动态库注入，可通过可重复参数 `--extra-userland DIR` 与 `--patch-dylib <OS内路径>:<注入库路径>` 接入。
 
-## 参考与许可
+### 第六步：无损临时启动
 
-- [YouNiXNU 文档](https://github.com/YouNiXNU/docs/blob/main/zh/README.md) · [YouNiXNU Manifest](https://github.com/YouNiXNU/manifest) · [UniXNU](https://github.com/UniXNU/UniXNU) · [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium)
-- 本仓库采用 [BSD-2-Clause-Patent](LICENSE) 协议，第三方及上游组件保留其原有许可协议。
+严禁刷写 `boot_a` 或改动安卓分区，使用 `fastboot boot` 临时从内存启动：
+
+```bash
+adb reboot bootloader
+fastboot boot ./work/out/image/boot-final.img
+```
+
+重启或关机后自动返回原厂 Android HyperOS。
+
+## 相关文档
+
+- [系统架构说明](docs/ARCHITECTURE.md)
+- [无损双启与钉住文件存储方案](docs/DUALBOOT.md)
+- [真机验证报告](docs/HARDWARE-VERIFICATION.md)
+
+## 开源协议
+
+本仓库板级集成源码、打包工具与文档基于 [BSD-2-Clause-Patent](LICENSE) 协议开源（个别文件以其头部 SPDX 声明为准）。

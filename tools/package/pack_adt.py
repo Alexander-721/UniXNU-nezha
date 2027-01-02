@@ -2,16 +2,16 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Finalize a bootable Apple DeviceTree (kernel.macho.adt) from YouNiXNU `m dtb` output.
 
-Takes `out/uni_nezha-ios27/global__reference/dtb/device-tree.normalized.adt` (25 KiB) produced by
-`m dtb` and enriches it with the runtime nodes required by DarwinBoot + XNU 12377 on Xiaomi 17 Ultra:
+Takes `device-tree.normalized.adt` produced by `m dtb` and populates the runtime nodes
+required by DarwinBoot + XNU 12377 on Xiaomi 17 Ultra (nezha / SM8850):
   - /timer (ARM generic timer 19.2 MHz, GICv3 PPIs 13/14/11/10)
-  - /chosen/memory-map/{GpuAddon, PackedRAMDisk, RootPolicies, TrustCache} (16-byte DarwinBoot slots)
+  - /chosen/memory-map/{GpuAddon, PackedRAMDisk, RootPolicies, TrustCache}
   - /chosen/darwinboot-memory-size, /chosen/nezha-app-{machine,model,target}
-  - /chosen/nezha-wifi-firmware-sha256 (computed from --vendor-firmware-dir/wcn7860/peach/*)
-  - /chosen/nezha-bt-* (WCN7860 constants + SHA-256 & NVM manifests computed from --vendor-firmware-dir/qca/*)
-  - /chosen/nezha,backlight-profile (default SDR gamma-2.2 NBLNC001 curve, or --backlight-profile)
-  - /chosen/unixnu-{root,data}-{extents,blocks} (parsed from `pinfile extents --json` or --chosen-json)
-  - /arm-io/isp, /baseband, /product/*, /model-number, /region-info, /regulatory-model-number
+  - /chosen/nezha-wifi-firmware-sha256 & /chosen/nezha-bt-* (from vendor Wi-Fi/BT firmware)
+  - /chosen/nezha,backlight-profile (default SDR gamma-2.2 NBLNC001 or --backlight-profile)
+  - /chosen/unixnu-{root,data,protected}-{extents,blocks} (from `pinfile extents --json`)
+  - /chosen/nezha-baseband* + /baseband + /product/baseband-chipset (when baseband enabled)
+  - /arm-io/isp, /product/*, /model-number, /region-info, /regulatory-model-number
 """
 import argparse
 import hashlib
@@ -36,6 +36,9 @@ DEFAULT_TIMER_INTERRUPTS = bytes.fromhex(
     "010000000b00000008ff0000"
     "010000000a00000008ff0000"
 )
+
+# 5 MiB low-memory carveout hint for QcomBaseband
+BASEBAND_LOW_MEMORY = struct.pack("<QQ", 0, 5 * 1024 * 1024)
 
 
 class AdtNode:
@@ -77,10 +80,10 @@ def parse_adt(buf: bytes, off: int = 0) -> tuple[AdtNode, int]:
     off += 8
     props: list[tuple[str, bytes]] = []
     for _ in range(nprops):
-        name = buf[off:off + 32].split(b"\x00", 1)[0].decode("utf-8")
+        name = buf[off : off + 32].split(b"\x00", 1)[0].decode("utf-8")
         plen = struct.unpack_from("<I", buf, off + 32)[0] & 0x7FFFFFFF
         off += 36
-        val = buf[off:off + plen]
+        val = buf[off : off + plen]
         off += (plen + 3) & ~3
         props.append((name, val))
     children: list[AdtNode] = []
@@ -132,7 +135,7 @@ def parse_mac(s: str) -> bytes:
 
 
 def default_backlight_profile() -> bytes:
-    """Clean synthetic SDR NBLNC001 curve (7..5460 DBV, 65 points, 2.0..600.0 nits gamma 2.2)."""
+    """Clean SDR NBLNC001 curve (7..5460 DBV, 65 points, 2.0..600.0 nits gamma 2.2)."""
     count = 65
     min_nits, max_nits = 2.0, 600.0
     pts = []
@@ -148,8 +151,8 @@ def default_backlight_profile() -> bytes:
     return b"NBLNC001" + struct.pack("<III6I", 7, 5460, count, *cal) + struct.pack(f"<{count}I", *pts)
 
 
-def parse_pinfile_extents(path: Path, limit_bytes: int | None = None) -> tuple[bytes, int]:
-    """Convert `pinfile extents PATH --json` output into (<QQQ> binary extents, total 4 KiB blocks)."""
+def parse_pinfile_runs(path: Path, limit_bytes: int | None = None) -> tuple[list[tuple[int, int, int]], int]:
+    """Parse `pinfile extents PATH --json` into merged 4 KiB (file_blk, phys_blk, count) runs."""
     tbl = json.loads(path.read_text(encoding="utf-8"))
     size = int(limit_bytes or tbl["size"])
     if size <= 0 or size % 4096:
@@ -168,15 +171,52 @@ def parse_pinfile_extents(path: Path, limit_bytes: int | None = None) -> tuple[b
     if pos < size:
         raise ValueError(f"{path}: extents cover {pos} B < required {size} B")
     need_blocks = size // 4096
-    out = bytearray()
+    trimmed: list[tuple[int, int, int]] = []
     done = 0
     for f, p, n in runs:
         if done >= need_blocks:
             break
         take = min(n, need_blocks - done)
-        out += struct.pack("<QQQ", f, p, take)
+        trimmed.append((f, p, take))
         done += take
-    return bytes(out), need_blocks
+    return trimmed, need_blocks
+
+
+def encode_runs(runs: list[tuple[int, int, int]]) -> bytes:
+    return b"".join(struct.pack("<QQQ", f, p, n) for f, p, n in runs)
+
+
+def merge_protected_extents(paths: list[Path]) -> tuple[list[tuple[int, int, int]], int]:
+    """Concatenate one or more `pinfile extents --json` tables into a single protected extent map."""
+    merged: list[tuple[int, int, int]] = []
+    cursor = 0
+    for path in paths:
+        runs, blocks = parse_pinfile_runs(path)
+        for f, p, n in runs:
+            merged.append((cursor + f, p, n))
+        cursor += blocks
+    return merged, cursor
+
+
+def verify_disjoint_maps(named_runs: dict[str, list[tuple[int, int, int]]]) -> None:
+    spans: list[tuple[int, int, str]] = []
+    for label, runs in named_runs.items():
+        for _, p, n in runs:
+            spans.append((p, p + n, label))
+    spans.sort()
+    for (a0, a1, la), (b0, b1, lb) in zip(spans, spans[1:]):
+        if a1 > b0:
+            raise SystemExit(
+                f"FATAL: Pinned UFS extent overlap between {la} ([{a0:#x}, {a1:#x})) and {lb} ([{b0:#x}, {b1:#x}))"
+            )
+
+
+def sha256_file(path: Path) -> bytes:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.digest()
 
 
 def build_bt_nvm_manifest(qca_dir: Path, prefix: str) -> bytes:
@@ -194,18 +234,23 @@ def build_bt_nvm_manifest(qca_dir: Path, prefix: str) -> bytes:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--base-adt", type=Path, required=True, help="Normalized ADT from YouNiXNU `m dtb`")
-    p.add_argument("--vendor-firmware-dir", type=Path, help="Xiaomi 17 Ultra firmware directory containing wcn7860/ and qca/")
+    p.add_argument("--vendor-inputs", type=Path, help="Unified vendor-inputs directory (auto-locates wifi-bt/)")
+    p.add_argument("--vendor-firmware-dir", type=Path, help="Wi-Fi/BT firmware directory containing wcn7860/ and qca/")
     p.add_argument("--root-extents", type=Path, help="`pinfile extents /data/unixnu/ios27/root.img --json`")
     p.add_argument("--root-bytes", type=int, help="Optional root image byte length override (4 KiB aligned)")
     p.add_argument("--data-extents", type=Path, help="`pinfile extents /data/unixnu/ios27/data.img --json`")
     p.add_argument("--data-volume-uuid", help="APFS Data volume UUID string (optional)")
-    p.add_argument("--protected-extents", type=Path, help="Optional protected Android files extents JSON")
+    p.add_argument("--protected-extents", type=Path, action="append", default=[],
+                   help="One or more `pinfile extents --json` files to protect from XNU writes (repeatable)")
+    p.add_argument("--baseband-extents", type=Path, help="`pinfile extents /data/unixnu/ios27/baseband.img --json`")
+    p.add_argument("--baseband-sha256", help="64-hex-char SHA-256 of NBARCH01 baseband.img")
+    p.add_argument("--baseband-image", type=Path, help="Local NBARCH01 baseband.img (computes SHA-256 automatically)")
     p.add_argument("--chosen-json", type=Path, action="append", default=[],
-                   help="Optional JSON {prop: hex_bytes} merged into /chosen (e.g. from tools/root-extents.py)")
+                   help="Optional JSON {prop: hex_bytes} merged into /chosen")
     p.add_argument("--backlight-profile", type=Path, help="Optional raw NBLNC001 backlight profile binary")
     p.add_argument("--power-auth-material", type=Path, help="Optional raw NP18AUTH battery auth material binary")
-    p.add_argument("--wifi-mac", default="02:88:2f:92:be:83", help="6-byte Wi-Fi MAC (default locally-administered)")
-    p.add_argument("--bt-mac", default="02:88:2f:92:be:82", help="6-byte Bluetooth MAC (default locally-administered)")
+    p.add_argument("--wifi-mac", default="02:00:00:00:00:01", help="6-byte Wi-Fi MAC (default locally-administered)")
+    p.add_argument("--bt-mac", default="02:00:00:00:00:02", help="6-byte Bluetooth MAC (default locally-administered)")
     p.add_argument("--region-info", default="ZP/A", help="Region code (default ZP/A)")
     p.add_argument("--unique-chip-id", help="Optional 16-hex-char (8 nonzero bytes) unique-chip-id")
     p.add_argument("--memory-size", type=lambda x: int(x, 0), default=0x300000000, help="darwinboot-memory-size (default 12 GiB)")
@@ -229,7 +274,7 @@ def main() -> int:
     timer.set_prop("interrupt-parent", u32(1))
     timer.set_prop("interrupts", DEFAULT_TIMER_INTERRUPTS)
 
-    # 3. /arm-io/isp & /baseband
+    # 3. /arm-io/isp
     arm_io = root.child("arm-io", create=True)
     isp = arm_io.child("isp", create=True)
     isp.set_prop("camera-front", u32(1))
@@ -258,7 +303,6 @@ def main() -> int:
     for slot in ("GpuAddon", "PackedRAMDisk", "RootPolicies", "TrustCache"):
         mmap.ensure_prop(slot, b"\x00" * 16)
 
-    # Replace m dtb's normalized all-zero random-seed and 4-byte placeholder unique-chip-id!
     cur_seed = chosen.get_prop("random-seed")
     if not cur_seed or len(cur_seed) != 256 or cur_seed == bytes(256):
         chosen.set_prop("random-seed", os.urandom(256))
@@ -295,8 +339,10 @@ def main() -> int:
         chosen.set_prop("nezha-power-auth-material", args.power_auth_material.read_bytes())
 
     # 6. Vendor Wi-Fi 7 (WCN7860 Peach) & Bluetooth (QCA) firmware digests & manifests
-    if args.vendor_firmware_dir:
-        fw_root = args.vendor_firmware_dir
+    fw_root = args.vendor_firmware_dir
+    if not fw_root and args.vendor_inputs and (args.vendor_inputs / "wifi-bt").is_dir():
+        fw_root = args.vendor_inputs / "wifi-bt"
+    if fw_root:
         if (fw_root / "firmware").is_dir():
             fw_root = fw_root / "firmware"
         peach_dir = fw_root / "wcn7860" / "peach"
@@ -343,23 +389,47 @@ def main() -> int:
                 chosen.set_prop("nezha-bt-tme-patch-sha256", hashlib.sha256(tme_patch.read_bytes()).digest())
             print(f"[ADT] Computed QCA Bluetooth firmware digests & NVM manifests from {qca_dir}")
 
-    # 7. Pinned-file extents (from `pinfile extents --json` or precomputed --chosen-json)
+    # 7. Pinned-file extents (root, data, protected, baseband) with strict disjoint check
+    active_maps: dict[str, list[tuple[int, int, int]]] = {}
     if args.root_extents:
-        ext_b, blks = parse_pinfile_extents(args.root_extents, args.root_bytes)
-        chosen.set_prop("unixnu-root-extents", ext_b)
+        runs, blks = parse_pinfile_runs(args.root_extents, args.root_bytes)
+        active_maps["root"] = runs
+        chosen.set_prop("unixnu-root-extents", encode_runs(runs))
         chosen.set_prop("unixnu-root-blocks", u64(blks))
-        print(f"[ADT] Injected unixnu-root-extents ({len(ext_b)//24} runs, {blks} blocks)")
+        print(f"[ADT] Injected unixnu-root-extents ({len(runs)} runs, {blks} blocks)")
     if args.data_extents:
-        ext_b, blks = parse_pinfile_extents(args.data_extents)
-        chosen.set_prop("unixnu-data-extents", ext_b)
+        runs, blks = parse_pinfile_runs(args.data_extents)
+        active_maps["data"] = runs
+        chosen.set_prop("unixnu-data-extents", encode_runs(runs))
         chosen.set_prop("unixnu-data-blocks", u64(blks))
-        print(f"[ADT] Injected unixnu-data-extents ({len(ext_b)//24} runs, {blks} blocks)")
+        print(f"[ADT] Injected unixnu-data-extents ({len(runs)} runs, {blks} blocks)")
     if args.data_volume_uuid:
         chosen.set_prop("unixnu-data-volume-uuid", cstr(args.data_volume_uuid))
     if args.protected_extents:
-        ext_b, blks = parse_pinfile_extents(args.protected_extents)
-        chosen.set_prop("unixnu-protected-extents", ext_b)
+        runs, blks = merge_protected_extents(args.protected_extents)
+        active_maps["protected"] = runs
+        chosen.set_prop("unixnu-protected-extents", encode_runs(runs))
         chosen.set_prop("unixnu-protected-blocks", u64(blks))
+        print(f"[ADT] Injected unixnu-protected-extents ({len(runs)} runs across {len(args.protected_extents)} files, {blks} blocks)")
+    if args.baseband_extents:
+        bb_sha_bytes: bytes | None = None
+        if args.baseband_sha256:
+            bb_sha_bytes = bytes.fromhex(args.baseband_sha256)
+        elif args.baseband_image:
+            bb_sha_bytes = sha256_file(args.baseband_image)
+        if not bb_sha_bytes or len(bb_sha_bytes) != 32:
+            raise SystemExit("--baseband-extents requires --baseband-sha256 (64 hex chars) or --baseband-image PATH")
+        runs, blks = parse_pinfile_runs(args.baseband_extents)
+        active_maps["baseband"] = runs
+        chosen.set_prop("nezha-baseband", u32(1))
+        chosen.set_prop("nezha-baseband-extents", encode_runs(runs))
+        chosen.set_prop("nezha-baseband-blocks", u64(blks))
+        chosen.set_prop("nezha-baseband-sha256", bb_sha_bytes)
+        chosen.set_prop("nezha-baseband-low-memory", BASEBAND_LOW_MEMORY)
+        print(f"[ADT] Injected nezha-baseband ({len(runs)} runs, {blks} blocks, sha256={bb_sha_bytes.hex()[:12]})")
+
+    if len(active_maps) >= 2:
+        verify_disjoint_maps(active_maps)
 
     for cj in args.chosen_json:
         obj = json.loads(cj.read_text(encoding="utf-8"))
@@ -368,11 +438,14 @@ def main() -> int:
         print(f"[ADT] Merged {len(obj)} /chosen overrides from {cj}")
 
     # Only advertise /baseband and keep CommCenter text-fixups when /chosen/nezha-baseband == 1.
-    # Without QcomBaseband enabled, advertising /baseband causes CommCenter to crash-loop, which
-    # blocks apsd (WWAN CoreTelephony XPC) -> liveactivitiesd -> SpringBoard startup.
     bb_val = chosen.get_prop("nezha-baseband")
     bb_enabled = bool(bb_val and len(bb_val) >= 4 and struct.unpack_from("<I", bb_val, 0)[0] != 0)
     if bb_enabled:
+        if chosen.get_prop("unixnu-protected-extents") is None:
+            raise SystemExit(
+                "Baseband requires /chosen/unixnu-protected-extents to be bound (pass --protected-extents PATH "
+                "with at least one disjoint pinned file such as payload.img)."
+            )
         bb = root.child("baseband", create=True)
         bb.set_prop("class", u32(3))
         bb.set_prop("compatible", cstr("baseband,n41"))
