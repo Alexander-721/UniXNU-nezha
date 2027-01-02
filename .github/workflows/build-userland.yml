@@ -88,7 +88,7 @@ jobs:
           echo "$RUNNER_TEMP/uni-venv/bin" >> "$GITHUB_PATH"
           rustup toolchain install 1.98.0 --profile minimal --component rust-src || true
           rustup default 1.98.0 || true
-          rustup target add arm64e-apple-ios --toolchain 1.98.0 || true
+          # The arm64e Apple target ships no prebuilt std; the Metal builder uses -Z build-std.
 
       - name: Sync upstream workspace
         env:
@@ -119,8 +119,8 @@ jobs:
           m nothing
           m dtb
           python3 device/xiaomi/nezha/tools/package/build_userland_macos.py \
-            --work-dir "$RUNNER_TEMP/nezha-userland-work" \
-            --out-dir "$GITHUB_WORKSPACE/userland-out" \
+            --work "$RUNNER_TEMP/nezha-userland-work" \
+            --out "$GITHUB_WORKSPACE/userland-out" \
             --jobs 4
 
       - name: Create scratch Data seed (DBRDISK1)
