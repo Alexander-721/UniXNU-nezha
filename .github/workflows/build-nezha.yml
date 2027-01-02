@@ -112,6 +112,10 @@ jobs:
           python3 "$GITHUB_WORKSPACE/ci/fix_nezha_manifest.py" .repo/local_manifests/nezha-kernel.xml
           repo sync -c -j8 --no-tags
           echo "device commit: $(git -C device/xiaomi/nezha rev-parse HEAD)"
+          # The in-tree AppleKeyStoreState source lock still expects its upstream
+          # AGENTS.md provenance file; the manifest's local link omits it.
+          curl -fsSL https://raw.githubusercontent.com/UniXNU/AppleKeyStoreState/f08daaacce161c5eb462c5fc29fc3aded248e1a9/AGENTS.md \
+            -o device/xiaomi/nezha/components/AppleKeyStoreState/AGENTS.md
           # The owner anchor is a public key.  The matching private key stays local.
           mkdir -p device/xiaomi/nezha/local
           install -m 644 "$GITHUB_WORKSPACE/ci/ios27-root-owner-public.pem" \
