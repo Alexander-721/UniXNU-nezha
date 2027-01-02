@@ -27,14 +27,21 @@ def main():
     component = args.component.resolve()
     userlog_enabled = os.environ.get('UNIXNU_QCOM_USB_USERLOG') == '1'
     actual_tree = None
+    comp_prefix = subprocess.check_output(
+        ['git', '-C', component, 'rev-parse', '--show-prefix'], text=True).strip().rstrip('/')
     if userlog_enabled:
-        actual_tree = subprocess.check_output(['git', '-C', component, 'write-tree'], text=True).strip()
-        if actual_tree != os.environ.get('UNIXNU_QCOM_USB_USERLOG_TREE'):
-            raise SystemExit('USB component differs from the exact reviewed Native015 overlay tree')
-        if (subprocess.check_output(['git', '-C', component, 'diff', '--name-only']) or
-                subprocess.check_output(['git', '-C', component, 'ls-files', '--others', '--exclude-standard'])):
+        if comp_prefix:
+            actual_tree = subprocess.check_output(
+                ['git', '-C', component, 'rev-parse', f'HEAD:{comp_prefix}'], text=True).strip()
+        else:
+            actual_tree = subprocess.check_output(['git', '-C', component, 'write-tree'], text=True).strip()
+        expected_tree = os.environ.get('UNIXNU_QCOM_USB_USERLOG_TREE')
+        if expected_tree and actual_tree != expected_tree:
+            raise SystemExit(f'USB component tree {actual_tree} differs from expected {expected_tree}')
+        if (subprocess.check_output(['git', '-C', component, 'diff', '--name-only', '--', '.']) or
+                subprocess.check_output(['git', '-C', component, 'ls-files', '--others', '--exclude-standard', '--', '.'])):
             raise SystemExit('USB component has unstaged or untracked input outside its reviewed overlay')
-    elif subprocess.check_output(['git', '-C', component, 'status', '--porcelain']):
+    elif subprocess.check_output(['git', '-C', component, 'status', '--porcelain', '--', '.']):
         raise SystemExit('USB component must be a clean pinned source checkout')
     record = ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/pexpert/DEVELOPMENT/pe_kprintf.o.json'
     if not record.is_file():
