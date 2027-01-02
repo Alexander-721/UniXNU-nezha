@@ -139,8 +139,23 @@ def main():
     if anchor_only:
         if args.policy_dir is not None:
             parser.error('--owner-public-key excludes --policy-dir; policy verification is a separate local step')
+        owner_key_path = args.owner_public_key
+        if not owner_key_path.is_file():
+            for env_k in ('NEZHA_OWNER_PUBLIC_KEY', 'UNIXNU_OWNER_PUBLIC_KEY'):
+                if os.environ.get(env_k) and Path(os.environ[env_k]).is_file():
+                    owner_key_path = Path(os.environ[env_k])
+                    break
+        if not owner_key_path.is_file():
+            for cand in (
+                device / 'local/ios27-root-owner-public.pem',
+                device / 'package/ios27-root-owner-public.pem',
+                tree / 'kits/nezha/ios27-root-owner-public.pem',
+            ):
+                if cand.is_file():
+                    owner_key_path = cand
+                    break
         try:
-            key = owner_anchor(args.owner_public_key)
+            key = owner_anchor(owner_key_path)
         except ValueError as error:
             parser.error(str(error))
         # No empty or fake policy bundle is emitted. SourceRootPolicies still

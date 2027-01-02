@@ -42,9 +42,13 @@ als = device/'package/als'
 smmu = ROOT/'kits/ArmSmmu4K'
 for name, digest in LOCK['ArmSmmu4K']['files'].items():
     require(sha(smmu/name) == digest, 'selected shared ArmSmmu4K identity differs: '+name)
-local_sources = tomllib.loads((device/'local.toml').read_text())['source']
-soc_source = next(x for x in local_sources if x['name'] == 'sm8850' and x['kind'] == 'soc')
-soc = (device/soc_source['local']).resolve()
+local_toml = device/'local.toml'
+if local_toml.is_file():
+    local_sources = tomllib.loads(local_toml.read_text())['source']
+    soc_source = next(x for x in local_sources if x['name'] == 'sm8850' and x['kind'] == 'soc')
+    soc = (device/soc_source['local']).resolve()
+else:
+    soc = (device/'soc').resolve()
 for name, digest in LOCK['soc_resource_owner']['files'].items():
     require(sha(soc/name) == digest, 'selected SM8850 common owner differs: '+name)
 for name, digest in LOCK['sources'].items():

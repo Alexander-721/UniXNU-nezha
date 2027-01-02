@@ -27,12 +27,16 @@ for source_dir,relative in [(hid/'IOHIDFamily','IOKit/hid'),(hid/'IOHIDSystem/IO
 sdk=Path(headers['sdk']);includes=['-I',str(include),'-idirafter',str(sdk/'System/Library/Frameworks/Kernel.framework/Versions/A/Headers')]
 # Controller protocol is supplied by the resolved,independent SoC source.
 physical_device=Path(os.environ['UNIXNU_DEVICE']).resolve()
-local_sources=tomllib.loads((physical_device/'local.toml').read_text())['source']
-usb_source=next(item for item in local_sources if item['name']=='QcomXnuUsbDebug')
-usb_source=(physical_device/usb_source['local']).resolve()
+local_toml=physical_device/'local.toml'
+if local_toml.is_file():
+ local_sources=tomllib.loads(local_toml.read_text())['source']
+ usb_source=(physical_device/next(item for item in local_sources if item['name']=='QcomXnuUsbDebug')['local']).resolve()
+ soc_dir=(physical_device/next(item for item in local_sources if item['name']=='sm8850' and item['kind']=='soc')['local']).resolve()
+else:
+ usb_source=(physical_device/'drivers/QcomXnuUsbDebug').resolve()
+ soc_dir=(physical_device/'soc').resolve()
 includes+=['-I',str(usb_source/'include')]
-soc_source=next(item for item in local_sources if item['name']=='sm8850' and item['kind']=='soc')
-soc_header=(physical_device/soc_source['local']).resolve()/'include/Sm8850DsiFifo.h'
+soc_header=soc_dir/'include/Sm8850DsiFifo.h'
 require(sha(soc_header)=='d98354f8ebd13b492292fa9c480985b4ec0eeed6a26c4e4397fe4e3be5c68def','qualified manual005 SM8850 FIFO protocol identity')
 shutil.copyfile(soc_header,include/'Sm8850DsiFifo.h')
 base=ROOT/'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837';sources=ROOT/'kits/nezha/nezha27-input';records={False:json.loads((base/'iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(',')),True:json.loads((base/'bsd/DEVELOPMENT/bsd_init.o.json').read_text().strip().rstrip(','))};details={}

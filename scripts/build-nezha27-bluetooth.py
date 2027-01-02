@@ -36,10 +36,14 @@ def main():
     helper=load('bluetooth_recorded_compile',ROOT/'scripts/build-sheng-source-drivers.py')
     headers=load('bluetooth_kernel_headers',ROOT/'scripts/prepare-storage-headers.py').prepare(
         ROOT/'refer/IOStorageFamily','7edb88fbae296fb7c8ce2f64e115e116e566d51c',OUT/'headers')
-    overrides=tomllib.loads((device/'local.toml').read_text())['source']
-    soc=next(x for x in overrides if x['name']=='sm8850' and x['kind']=='soc')
-    usb=next(x for x in overrides if x['name']=='QcomXnuUsbDebug')
-    soc=(device/soc['local']).resolve();usb=(device/usb['local']).resolve()
+    local_toml=device/'local.toml'
+    if local_toml.is_file():
+        overrides=tomllib.loads(local_toml.read_text())['source']
+        soc=(device/next(x for x in overrides if x['name']=='sm8850' and x['kind']=='soc')['local']).resolve()
+        usb=(device/next(x for x in overrides if x['name']=='QcomXnuUsbDebug')['local']).resolve()
+    else:
+        soc=(device/'soc').resolve()
+        usb=(device/'drivers/QcomXnuUsbDebug').resolve()
     board=ROOT/'kits/nezha/bluetooth27'
     base=ROOT/'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
     records={'.c':json.loads((base/'bsd/DEVELOPMENT/bsd_init.o.json').read_text().strip().rstrip(',')),

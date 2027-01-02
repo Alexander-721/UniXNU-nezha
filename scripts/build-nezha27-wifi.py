@@ -772,11 +772,14 @@ def main():
     include = OUT / 'headers/include'
     sdk = Path(headers['sdk'])
     device = Path(os.environ['UNIXNU_DEVICE']).resolve()
-    override = tomllib.loads((device / 'local.toml').read_text())['source']
-    soc = next(v for v in override if v['kind'] == 'soc' and v['name'] == 'sm8850')
-    soc = (device / soc['local']).resolve()
-    usb = next(v for v in override if v['name'] == 'QcomXnuUsbDebug')
-    usb = (device / usb['local']).resolve()
+    local_toml = device / 'local.toml'
+    if local_toml.is_file():
+        override = tomllib.loads(local_toml.read_text())['source']
+        soc = (device / next(v for v in override if v['kind'] == 'soc' and v['name'] == 'sm8850')['local']).resolve()
+        usb = (device / next(v for v in override if v['name'] == 'QcomXnuUsbDebug')['local']).resolve()
+    else:
+        soc = (device / 'soc').resolve()
+        usb = (device / 'drivers/QcomXnuUsbDebug').resolve()
 
     ath_kit = ROOT / 'kits/nezha/NezhaAth12k'
     wcn_kit = ROOT / 'kits/nezha/NezhaWcn7860'

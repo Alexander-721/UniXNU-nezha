@@ -31,9 +31,13 @@ def main():
     if args.shared_soc is None and os.environ.get("UNIXNU_DEVICE"):
         import tomllib
         device = Path(os.environ["UNIXNU_DEVICE"]).resolve()
-        selected_soc = next(x for x in tomllib.loads((device / "local.toml").read_text())["source"]
-            if x["name"] == "sm8850" and x["kind"] == "soc")
-        args.shared_soc = (device / selected_soc["local"]).resolve()
+        local_toml = device / "local.toml"
+        if local_toml.is_file():
+            selected_soc = next(x for x in tomllib.loads(local_toml.read_text())["source"]
+                if x["name"] == "sm8850" and x["kind"] == "soc")
+            args.shared_soc = (device / selected_soc["local"]).resolve()
+        else:
+            args.shared_soc = (device / "soc").resolve()
 
     kit = ROOT / "kits/nezha/camera"
     smmu = ROOT / "kits/ArmSmmu4K"
