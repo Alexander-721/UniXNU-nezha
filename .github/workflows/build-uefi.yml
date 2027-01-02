@@ -31,7 +31,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu nasm iasl uuid-dev build-essential python3 python3-venv git curl ca-certificates
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu nasm iasl uuid-dev build-essential python3 python3-venv git curl ca-certificates llvm clang lld
 
       - name: Sync device tree and Mu-Silicium
         env:
