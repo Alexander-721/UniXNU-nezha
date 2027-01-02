@@ -69,7 +69,7 @@ lunch uni_nezha-ios27-reference
 m nothing
 m dtb
 m kernel-prep
-m kernel
+m kernel --usb-debug
 ```
 
 ### 4. Host Utilities & Non-Destructive Boot
