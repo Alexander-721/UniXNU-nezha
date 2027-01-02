@@ -21,7 +21,12 @@ def main():
     p.add_argument("--board-config", type=Path, default=REPO_ROOT / "BoardConfig.toml")
     p.add_argument("--extra-boot-args", action="append", default=[])
     p.add_argument("--raw-kernel", type=Path, required=True)
-    p.add_argument("--adt", type=Path, required=True)
+    p.add_argument("--adt", type=Path, help="Pre-finalized bootable kernel.macho.adt")
+    p.add_argument("--base-adt", type=Path, help="Normalized ADT from `m dtb` (auto-finalized via pack_adt.py)")
+    p.add_argument("--root-extents", type=Path, help="`pinfile extents root.img --json` (used with --base-adt)")
+    p.add_argument("--data-extents", type=Path, help="`pinfile extents data.img --json` (used with --base-adt)")
+    p.add_argument("--data-volume-uuid", help="APFS Data volume UUID (used with --base-adt)")
+    p.add_argument("--chosen-json", type=Path, action="append", default=[], help="Extra /chosen hex JSON (used with --base-adt)")
     p.add_argument("--donor-kernelcache", type=Path, required=True)
     p.add_argument("--vroot", type=Path, required=True)
     p.add_argument("--scratch-data", type=Path, required=True)
@@ -54,6 +59,8 @@ def main():
                 boot_args_list.append(tok)
     boot_args = " ".join(boot_args_list)
 
+    if not args.adt and not args.base_adt:
+        raise SystemExit("Pass either --adt or --base-adt")
     fw_out = args.out_dir / "kernel"
     addon_out = args.out_dir / "addon"
     img_out = args.out_dir / "image"
@@ -109,11 +116,31 @@ def main():
         addon_cmd += ["--patch-dylib", pd]
     run_step(addon_cmd)
 
+    final_adt = args.adt
+    if args.base_adt and not final_adt:
+        final_adt = args.out_dir / "adt" / "kernel.macho.adt"
+        adt_cmd = [
+            sys.executable, str(PKG_DIR / "pack_adt.py"),
+            "--base-adt", str(args.base_adt),
+            "--out", str(final_adt),
+        ]
+        if args.vendor_firmware_dir:
+            adt_cmd += ["--vendor-firmware-dir", str(args.vendor_firmware_dir)]
+        if args.root_extents:
+            adt_cmd += ["--root-extents", str(args.root_extents)]
+        if args.data_extents:
+            adt_cmd += ["--data-extents", str(args.data_extents)]
+        if args.data_volume_uuid:
+            adt_cmd += ["--data-volume-uuid", args.data_volume_uuid]
+        for cj in args.chosen_json:
+            adt_cmd += ["--chosen-json", str(cj)]
+        run_step(adt_cmd)
+
     boot_cmd = [
         sys.executable, str(PKG_DIR / "pack_bootimg.py"),
         "--board-config", str(args.board_config),
         "--kernel", str(fw_out / "kernel.macho"),
-        "--adt", str(args.adt),
+        "--adt", str(final_adt),
         "--hmac-json", str(fw_out / "kernel.macho.crypto-hmac.json"),
         "--gpuaddon", str(addon_path),
         "--trustcache", str(tc_path),
