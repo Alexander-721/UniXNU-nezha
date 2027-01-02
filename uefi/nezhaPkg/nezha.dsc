@@ -18,6 +18,7 @@
   DEFINE FD_BLOCKS = 0x800
 
 [BuildOptions]
+  GCC:*_*_AARCH64_CC_FLAGS = -fno-stack-protector
   # Do not embed output-directory-dependent CodeView/PDB records in EFI images.
   *_CLANGPDB_*_DLINK_FLAGS = /DEBUG:NONE
   *_CLANGPDB_*_CC_FLAGS = -Wno-unused-const-variable -Wno-sometimes-uninitialized -Wno-unaligned-access -Wno-deprecated-non-prototype

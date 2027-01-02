@@ -83,8 +83,9 @@ def build_boot_prefix(shim_path: Path, fd_path: Path, payload_bytes: int) -> byt
         raise ValueError(f"SILICIUM_UEFI.fd must be {FD_SIZE} B, got {len(fd)} B")
     if shim[0x40:0x48] != b"NZSHIM01":
         raise ValueError("NezhaBootShim missing NZSHIM01 parameter block at 0x40")
-    struct.pack_into("<QQQ", shim, 0x48, PAGE, PAGE + FD_SIZE, payload_bytes)
     kernel_size = PAGE + FD_SIZE + payload_bytes
+    struct.pack_into("<Q", shim, 16, kernel_size)
+    struct.pack_into("<QQQ", shim, 0x48, PAGE, PAGE + FD_SIZE, payload_bytes)
     if kernel_size > KERNEL_WINDOW:
         raise ValueError(f"Kernel image {kernel_size} B exceeds 256 MiB window")
     hdr = bytearray(PAGE)
@@ -99,7 +100,9 @@ def patch_prefix_payload_size(prefix: bytes, payload_bytes: int) -> bytes:
     if prefix[:8] != b"ANDROID!" or prefix[PAGE + 0x40:PAGE + 0x48] != b"NZSHIM01":
         raise ValueError("Invalid boot-prefix header or NZSHIM01 signature")
     buf = bytearray(prefix)
-    struct.pack_into("<I", buf, 8, PAGE + FD_SIZE + payload_bytes)
+    kernel_size = PAGE + FD_SIZE + payload_bytes
+    struct.pack_into("<I", buf, 8, kernel_size)
+    struct.pack_into("<Q", buf, PAGE + 16, kernel_size)
     struct.pack_into("<Q", buf, PAGE + 0x58, payload_bytes)
     return bytes(buf)
 
