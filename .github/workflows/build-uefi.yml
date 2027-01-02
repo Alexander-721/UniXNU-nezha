@@ -38,6 +38,10 @@ jobs:
           MANIFEST_REF: ${{ inputs.manifest_ref }}
         run: |
           set -e
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/.local/bin/repo"
+          chmod +x "$HOME/.local/bin/repo"
+          export PATH="$HOME/.local/bin:$PATH"
           mkdir -p ws/.repo/local_manifests
           cd ws
           repo init -u https://github.com/YouNiXNU/manifest -b "$MANIFEST_REF" -m default.xml --no-repo-verify
