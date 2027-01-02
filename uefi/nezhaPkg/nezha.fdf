@@ -49,4 +49,4 @@ FILE FV_IMAGE = 51ae0a65-2338-47b5-9e10-c72e278e8c09 {
     SECTION FV_IMAGE = FVMAIN
   }
 }
-!include SiliciumPkg/Common.fdf.inc
+!include SiliciumPkg/Rules.fdf.inc
