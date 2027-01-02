@@ -51,6 +51,7 @@ jobs:
           repo sync -c -j8 --no-tags
           echo "device commit: $(git -C device/xiaomi/nezha rev-parse HEAD)"
           python3 "$GITHUB_WORKSPACE/ci/fix_nezha_fdf.py" device/xiaomi/nezha/uefi/nezhaPkg/nezha.fdf
+          python3 "$GITHUB_WORKSPACE/ci/fix_nezha_dsc.py" device/xiaomi/nezha/uefi/nezhaPkg/nezha.dsc
           cd "$GITHUB_WORKSPACE"
           git clone --depth 1 --recurse-submodules --shallow-submodules \
             https://github.com/Project-Silicium/Mu-Silicium.git Mu-Silicium
