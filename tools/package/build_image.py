@@ -36,6 +36,8 @@ def main():
     p.add_argument("--vendor-firmware-dir", type=Path)
     p.add_argument("--extra-userland", type=Path, action="append", default=[])
     p.add_argument("--os-root", type=Path)
+    p.add_argument("--os-dmg", type=Path, help="Decrypted iOS 27 OS.dmg (auto-extracted via extract_os_files.py)")
+    p.add_argument("--extract-python", default=sys.executable, help="Python interpreter with pyfsapfs for --os-dmg")
     p.add_argument("--patch-dylib", action="append", default=[])
     p.add_argument("--boot-prefix", type=Path)
     p.add_argument("--shim", type=Path)
@@ -76,6 +78,15 @@ def main():
         fw_cmd += ["--allow-empty-optional"]
     run_step(fw_cmd)
 
+    os_root = args.os_root
+    if args.os_dmg and not os_root:
+        os_root = args.out_dir / "os-root"
+        run_step([
+            args.extract_python, str(PKG_DIR / "extract_os_files.py"),
+            "--os-dmg", str(args.os_dmg),
+            "--out-dir", str(os_root),
+        ])
+
     addon_path = addon_out / "kernel.macho.gpuaddon"
     tc_path = addon_out / "kernel.macho.trustcache"
     addon_cmd = [
@@ -92,8 +103,8 @@ def main():
         addon_cmd += ["--vendor-firmware-dir", str(args.vendor_firmware_dir)]
     for ex in args.extra_userland:
         addon_cmd += ["--extra-userland", str(ex)]
-    if args.os_root:
-        addon_cmd += ["--os-root", str(args.os_root)]
+    if os_root:
+        addon_cmd += ["--os-root", str(os_root)]
     for pd in args.patch_dylib:
         addon_cmd += ["--patch-dylib", pd]
     run_step(addon_cmd)

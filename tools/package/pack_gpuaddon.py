@@ -195,6 +195,7 @@ def resign_detached_sig(template_sig: bytes, new_data: bytes) -> tuple[bytes, by
     prefix = bytearray(cd0[:hoff])
     new_cd_len = hoff + new_ncode * 32
     struct.pack_into(">I", prefix, 4, new_cd_len)
+    struct.pack_into(">I", prefix, 12, 0x2)  # CS_ADHOC only (matches Apple codesign)
     struct.pack_into(">II", prefix, 28, new_ncode, new_limit)
     if len(prefix) >= 64 and struct.unpack_from(">Q", prefix, 56)[0] != 0:
         struct.pack_into(">Q", prefix, 56, new_limit)
@@ -203,7 +204,8 @@ def resign_detached_sig(template_sig: bytes, new_data: bytes) -> tuple[bytes, by
         for i in range(new_ncode)
     )
     new_cd = bytes(prefix) + page_hashes
-    new_slots = [(slots[0][0], new_cd)] + slots[1:]
+    kept_tail = [(bt, b) for bt, b in slots[1:] if bt <= 0x10000]
+    new_slots = [(slots[0][0], new_cd)] + kept_tail
     cur = 12 + 8 * len(new_slots)
     index, body = bytearray(), bytearray()
     for bt, blob in new_slots:
@@ -373,7 +375,7 @@ def infer_mode(path: Path, data: bytes) -> int:
 def overlay_directory(files: dict[str, tuple[int, bytes]], root: Path, prefix: str = "") -> int:
     added = 0
     for p in sorted(root.rglob("*")):
-        if not p.is_file() or p.is_symlink() or p.name in ("SHA256SUMS.txt", ".DS_Store"):
+        if not p.is_file() or p.is_symlink() or p.name in ("SHA256SUMS.txt", ".DS_Store", "USERLAND-MANIFEST.json"):
             continue
         rel = p.relative_to(root).as_posix()
         key = f"{prefix}/{rel}" if prefix else rel
@@ -408,9 +410,6 @@ def main():
 
     for k, v in build_default_audio_tunings().items():
         files.setdefault(k, v)
-    if DEFAULT_DAEMONS_DIR.is_dir():
-        for plist in sorted(DEFAULT_DAEMONS_DIR.glob("*.plist")):
-            files.setdefault(f"daemons/{plist.name}", (0o644, plist.read_bytes()))
     files.setdefault("appsync/libexec/unixnu-wpa_supplicant.conf", (0o644, b"ap_scan=1\n"))
 
     if args.userland_dir:
@@ -421,8 +420,16 @@ def main():
     for extra in args.extra_userland:
         print(f"[ADDON] Overlaid extra-userland ({extra.name}): {overlay_directory(files, extra)} files")
 
+    if DEFAULT_DAEMONS_DIR.is_dir():
+        for plist in sorted(DEFAULT_DAEMONS_DIR.glob("*.plist")):
+            if plist.name == "org.unixnu.nezha.appsync-probe.plist" and "appsync/libexec/unixnu-appsync-probe" not in files:
+                continue
+            files.setdefault(f"daemons/{plist.name}", (0o644, plist.read_bytes()))
+
     if "addons/NativeAdrenoMetal.bundle/NativeAdrenoMetal" in files:
         files.setdefault("addons/NativeAdrenoMetal.publish", (0o644, b"1\n"))
+    if "bluetooth-lib/QcaBTType0.dylib" in files or "bluetooth-bin/BlueTool" in files:
+        files.setdefault("bluetooth-bin/QcaBluetooth.runtime", (0o644, b"org.unixnu.nezha.bluetooth27.runtime=1\n"))
 
     extra_patches: dict[str, list[tuple[str, str, bool]]] = {}
     for spec in args.patch_dylib:
@@ -438,15 +445,17 @@ def main():
             sb_src = os_root / "System/Library/CoreServices/SpringBoard.app"
             if sb_src.is_dir():
                 overlay_directory(files, sb_src, prefix="appsync/coreservices/SpringBoard.app")
-                files["appsync/coreservices/SpringBoard.app/UniXNUAppSync.runtime"] = (0o644, b"ios27\n")
+                files["appsync/coreservices/SpringBoard.app/UniXNUAppSync.runtime"] = (0o644, b"24A446\n")
                 patched, orig_cd, new_cd = patch_macho_in_place((sb_src / "SpringBoard").read_bytes(), foundation_swap="/usr/lib/UniXNUAppSync.dylib")
                 files["appsync/coreservices/SpringBoard.app/SpringBoard"] = (0o755, patched)
                 donor_orig_cdhash[new_cd] = orig_cd
 
-            hlp_src = os_root / "System/Library/Frameworks/MobileInstallation.framework/XPCServices/com.apple.MobileInstallationHelperService.xpc"
+            hlp_src = os_root / "System/Library/PrivateFrameworks/MobileInstallation.framework/XPCServices/com.apple.MobileInstallationHelperService.xpc"
+            if not hlp_src.is_dir():
+                hlp_src = os_root / "System/Library/Frameworks/MobileInstallation.framework/XPCServices/com.apple.MobileInstallationHelperService.xpc"
             if hlp_src.is_dir():
                 overlay_directory(files, hlp_src, prefix="appsync/helper")
-                files["appsync/helper/UniXNUAppSync.runtime"] = (0o644, b"ios27\n")
+                files["appsync/helper/UniXNUAppSync.runtime"] = (0o644, b"24A446\n")
                 patched, orig_cd, new_cd = patch_macho_in_place((hlp_src / "com.apple.MobileInstallationHelperService").read_bytes(), foundation_swap="/usr/lib/UniXNUAppSync.dylib")
                 files["appsync/helper/com.apple.MobileInstallationHelperService"] = (0o755, patched)
                 donor_orig_cdhash[new_cd] = orig_cd
@@ -464,6 +473,10 @@ def main():
                 patched, orig_cd, new_cd = patch_macho_in_place(bt_src.read_bytes(), append_dylibs=[("/usr/lib/QcaBTType0.dylib", False)])
                 files["bluetooth-bin/bluetoothd"] = (0o755, patched)
                 donor_orig_cdhash[new_cd] = orig_cd
+
+        vt_mlib = os_root / "System/Library/Frameworks/VideoToolbox.framework/default.metallib"
+        if vt_mlib.is_file() and any(k.startswith("camera-media/") for k in files):
+            files.setdefault("camera-media/VideoToolbox.metallib", (0o644, vt_mlib.read_bytes()))
 
         for addon_rel, spec_list in extra_patches.items():
             src_bin = (os_root / spec_list[0][0]).read_bytes()
