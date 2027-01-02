@@ -207,6 +207,7 @@ def main() -> int:
     p.add_argument("--wifi-mac", default="02:88:2f:92:be:83", help="6-byte Wi-Fi MAC (default locally-administered)")
     p.add_argument("--bt-mac", default="02:88:2f:92:be:82", help="6-byte Bluetooth MAC (default locally-administered)")
     p.add_argument("--region-info", default="ZP/A", help="Region code (default ZP/A)")
+    p.add_argument("--unique-chip-id", help="Optional 16-hex-char (8 nonzero bytes) unique-chip-id")
     p.add_argument("--memory-size", type=lambda x: int(x, 0), default=0x300000000, help="darwinboot-memory-size (default 12 GiB)")
     p.add_argument("--out", type=Path, required=True, help="Output bootable kernel.macho.adt path")
     args = p.parse_args()
@@ -234,17 +235,11 @@ def main() -> int:
     isp.set_prop("camera-front", u32(1))
     isp.set_prop("camera-rear", u32(1))
 
-    bb = root.child("baseband", create=True)
-    bb.set_prop("class", u32(3))
-    bb.set_prop("compatible", cstr("baseband,n41"))
-    bb.set_prop("device_type", cstr("baseband"))
-
     # 4. /product (iPhone 18 Pro Max / D16AP UI geometry & capabilities)
     prod = root.child("product", create=True)
     prod.set_prop("artwork-device-idiom", cstr("phone"))
     prod.set_prop("artwork-device-subtype", u32(2868))
     prod.set_prop("artwork-scale-factor", u32(3))
-    prod.set_prop("baseband-chipset", cstr("mav21"))
     prod.set_prop("display-corner-radius", struct.pack("<II", 62, 1))
     prod.set_prop("oled-display", u32(1))
     prod.set_prop("product-description", cstr("iPhone 18 Pro Max"))
@@ -262,6 +257,20 @@ def main() -> int:
     mmap = chosen.child("memory-map", create=True)
     for slot in ("GpuAddon", "PackedRAMDisk", "RootPolicies", "TrustCache"):
         mmap.ensure_prop(slot, b"\x00" * 16)
+
+    # Replace m dtb's normalized all-zero random-seed and 4-byte placeholder unique-chip-id!
+    cur_seed = chosen.get_prop("random-seed")
+    if not cur_seed or len(cur_seed) != 256 or cur_seed == bytes(256):
+        chosen.set_prop("random-seed", os.urandom(256))
+    if args.unique_chip_id:
+        ucid = bytes.fromhex(args.unique_chip_id)
+        if len(ucid) != 8 or 0 in ucid:
+            raise SystemExit("--unique-chip-id must be 16 hex chars (8 nonzero bytes)")
+        chosen.set_prop("unique-chip-id", ucid)
+    else:
+        cur_ucid = chosen.get_prop("unique-chip-id")
+        if not cur_ucid or len(cur_ucid) != 8 or 0 in cur_ucid or cur_ucid == bytes.fromhex("4433221100000000"):
+            chosen.set_prop("unique-chip-id", bytes((b if b != 0 else 1) for b in os.urandom(8)))
 
     chosen.set_prop("darwinboot-memory-size", u64(args.memory_size))
     chosen.set_prop("image4-allow-magazine-updates", u32(1))
@@ -357,6 +366,27 @@ def main() -> int:
         for k, v in obj.items():
             chosen.set_prop(k, bytes.fromhex(v))
         print(f"[ADT] Merged {len(obj)} /chosen overrides from {cj}")
+
+    # Only advertise /baseband and keep CommCenter text-fixups when /chosen/nezha-baseband == 1.
+    # Without QcomBaseband enabled, advertising /baseband causes CommCenter to crash-loop, which
+    # blocks apsd (WWAN CoreTelephony XPC) -> liveactivitiesd -> SpringBoard startup.
+    bb_val = chosen.get_prop("nezha-baseband")
+    bb_enabled = bool(bb_val and len(bb_val) >= 4 and struct.unpack_from("<I", bb_val, 0)[0] != 0)
+    if bb_enabled:
+        bb = root.child("baseband", create=True)
+        bb.set_prop("class", u32(3))
+        bb.set_prop("compatible", cstr("baseband,n41"))
+        bb.set_prop("device_type", cstr("baseband"))
+        prod.set_prop("baseband-chipset", cstr("mav21"))
+        print("[ADT] Baseband enabled (/chosen/nezha-baseband=1): advertising /baseband + mav21")
+    else:
+        root.children = [c for c in root.children if (c.get_prop("name") or b"").rstrip(b"\x00") != b"baseband"]
+        prod.props = [(k, v) for (k, v) in prod.props if k != "baseband-chipset"]
+        tf = chosen.get_prop("text-fixups")
+        if tf:
+            kept = [entry for entry in tf.split(b"\x00") if entry and not entry.startswith(b"CommCenter,")]
+            chosen.set_prop("text-fixups", b"\x00".join(kept) + b"\x00")
+            print(f"[ADT] Baseband inactive: omitted /baseband and stripped CommCenter text-fixups ({len(kept)} kept)")
 
     blob = serialize_adt(root)
     args.out.parent.mkdir(parents=True, exist_ok=True)

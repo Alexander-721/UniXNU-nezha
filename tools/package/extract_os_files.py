@@ -89,7 +89,9 @@ class _SliceFile:
 def _copy_entry_pyfsapfs(entry, dst: Path) -> int:
     if getattr(entry, 'symbolic_link_target', None):
         return 0
-    if entry.number_of_sub_file_entries > 0:
+    mode = getattr(entry, 'file_mode', 0) or 0
+    is_dir = ((mode & 0o170000) == 0o040000) or (entry.number_of_sub_file_entries > 0)
+    if is_dir:
         dst.mkdir(parents=True, exist_ok=True)
         count = 0
         for sub in entry.sub_file_entries:

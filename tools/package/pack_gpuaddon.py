@@ -367,9 +367,11 @@ def build_default_audio_tunings() -> dict[str, tuple[int, bytes]]:
 
 
 def infer_mode(path: Path, data: bytes) -> int:
-    if len(data) >= 4 and struct.unpack_from("<I", data, 0)[0] == MH_MAGIC_64:
+    if len(data) >= 4 and struct.unpack_from("<I", data, 0)[0] in (MH_MAGIC_64, 0xCAFEBABE, 0xBEBAFECA, 0xFEEDFACE):
         return 0o755
-    return 0o755 if (path.stat().st_mode & 0o111) else 0o644
+    if data.startswith(b"#!"):
+        return 0o755
+    return 0o644
 
 
 def overlay_directory(files: dict[str, tuple[int, bytes]], root: Path, prefix: str = "") -> int:
@@ -431,6 +433,14 @@ def main():
     if "bluetooth-lib/QcaBTType0.dylib" in files or "bluetooth-bin/BlueTool" in files:
         files.setdefault("bluetooth-bin/QcaBluetooth.runtime", (0o644, b"org.unixnu.nezha.bluetooth27.runtime=1\n"))
 
+    # Link Dynamic Island adapter into UniXNUAppSync.dylib so SpringBoard loads it automatically.
+    if "appsync/lib/UniXNUAppSync.dylib" in files and "appsync/lib/libNezhaIsland27.dylib" in files:
+        as_bytes = files["appsync/lib/UniXNUAppSync.dylib"][1]
+        if "/usr/lib/libNezhaIsland27.dylib" not in macho_list_dylibs(as_bytes):
+            patched, _, _ = patch_macho_in_place(as_bytes, append_dylibs=[("/usr/lib/libNezhaIsland27.dylib", False)])
+            files["appsync/lib/UniXNUAppSync.dylib"] = (0o755, patched)
+            print("[ADDON] Linked /usr/lib/libNezhaIsland27.dylib into UniXNUAppSync.dylib")
+
     extra_patches: dict[str, list[tuple[str, str, bool]]] = {}
     for spec in args.patch_dylib:
         parts = spec.split(":")
@@ -470,7 +480,18 @@ def main():
         if "bluetooth-lib/QcaBTType0.dylib" in files:
             bt_src = os_root / "usr/sbin/bluetoothd"
             if bt_src.is_file():
-                patched, orig_cd, new_cd = patch_macho_in_place(bt_src.read_bytes(), append_dylibs=[("/usr/lib/QcaBTType0.dylib", False)])
+                orig_bt = bt_src.read_bytes()
+                bt_work = orig_bt
+                qbt_tools = REPO_ROOT / "components" / "QcaBluetooth" / "tools"
+                if (qbt_tools / "native_ios27.py").is_file():
+                    import sys as _sys
+                    if str(qbt_tools) not in _sys.path:
+                        _sys.path.insert(0, str(qbt_tools))
+                    from native_ios27 import NativeImage
+                    bt_img = NativeImage(bt_src).vendor_routing().volatile_root_keys().h4_shutdown().capability_adapter()
+                    bt_work = bytes(bt_img.data)
+                bt_work = append_load_dylib(bt_work, "/usr/lib/QcaBTType0.dylib", weak=False)
+                patched, orig_cd, new_cd = update_cd_page_hashes(orig_bt, bytearray(bt_work))
                 files["bluetooth-bin/bluetoothd"] = (0o755, patched)
                 donor_orig_cdhash[new_cd] = orig_cd
 
@@ -479,16 +500,34 @@ def main():
             files.setdefault("camera-media/VideoToolbox.metallib", (0o644, vt_mlib.read_bytes()))
 
         for addon_rel, spec_list in extra_patches.items():
-            src_bin = (os_root / spec_list[0][0]).read_bytes()
-            patched, orig_cd, new_cd = patch_macho_in_place(src_bin, append_dylibs=[(d, w) for (_, d, w) in spec_list])
-            files[addon_rel] = (0o755, patched)
-            donor_orig_cdhash[new_cd] = orig_cd
+            if addon_rel in files:
+                src_bin = files[addon_rel][1]
+                prev_cd = extract_macho_cdhash20(src_bin)
+                prev_orig = donor_orig_cdhash.pop(prev_cd, None) if prev_cd else None
+            else:
+                src_bin = (os_root / spec_list[0][0]).read_bytes()
+                prev_orig = None
+            existing = set(macho_list_dylibs(src_bin))
+            todo = [(d, w) for (_, d, w) in spec_list if d not in existing]
+            if todo:
+                patched, orig_cd, new_cd = patch_macho_in_place(src_bin, append_dylibs=todo)
+                files[addon_rel] = (0o755, patched)
+                donor_orig_cdhash[new_cd] = prev_orig or orig_cd
 
         lp_src = os_root / "System/Library/xpc/launchd.plist"
         sig_src = os_root / "System/Library/xpc/launchd.plist.sig"
         if lp_src.is_file() and sig_src.is_file():
             lp = plistlib.loads(lp_src.read_bytes())
             ld = lp.setdefault("LaunchDaemons", {})
+            if "bluetooth-bin/BlueTool" in files:
+                bt_key = "/System/Library/LaunchDaemons/com.apple.BlueTool.plist"
+                if isinstance(ld.get(bt_key), dict):
+                    bt_job = dict(ld[bt_key])
+                    bt_job["UserName"] = "root"
+                    bt_job["EnablePressuredExit"] = False
+                    bt_job["EnableTransactions"] = True
+                    bt_job["ThrottleInterval"] = 3
+                    ld[bt_key] = bt_job
             for k in sorted(files.keys()):
                 if k.startswith("daemons/") and k.endswith(".plist"):
                     ld[f"/System/Library/LaunchDaemons/{Path(k).name}"] = plistlib.loads(files[k][1])

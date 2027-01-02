@@ -26,6 +26,7 @@ def main():
     p.add_argument("--root-extents", type=Path, help="`pinfile extents root.img --json` (used with --base-adt)")
     p.add_argument("--data-extents", type=Path, help="`pinfile extents data.img --json` (used with --base-adt)")
     p.add_argument("--data-volume-uuid", help="APFS Data volume UUID (used with --base-adt)")
+    p.add_argument("--unique-chip-id", help="16-hex-char (8 nonzero bytes) unique-chip-id bound to existing Data volume")
     p.add_argument("--chosen-json", type=Path, action="append", default=[], help="Extra /chosen hex JSON (used with --base-adt)")
     p.add_argument("--donor-kernelcache", type=Path, required=True)
     p.add_argument("--vroot", type=Path, required=True)
@@ -132,6 +133,8 @@ def main():
             adt_cmd += ["--data-extents", str(args.data_extents)]
         if args.data_volume_uuid:
             adt_cmd += ["--data-volume-uuid", args.data_volume_uuid]
+        if args.unique_chip_id:
+            adt_cmd += ["--unique-chip-id", args.unique_chip_id]
         for cj in args.chosen_json:
             adt_cmd += ["--chosen-json", str(cj)]
         run_step(adt_cmd)

@@ -18,7 +18,6 @@ boot_args = [
     "native-source-storage-require-usb=0",
     "native-ufs-root=1",
     "sheng-data-persist=2",
-    "ram-data-volatile-4g=0",
     "nezha-reboot-after=0",
     "nezha-panic-reset=0",
     "qcom-usb-debug=1",
@@ -60,7 +59,7 @@ boot_args = [
     "appsync=1",
     "nezha-camera=6",
     "ns=1",
-    "sheng-disable-jobs=com.apple.modelcatalogd,com.apple.PerfPowerServices",
+    "sheng-disable-jobs=com.apple.modelcatalogd,com.apple.PerfPowerServices,com.apple.CommCenter",
     "vm_compression_limit=1048576",
     "nv=1",
 ]

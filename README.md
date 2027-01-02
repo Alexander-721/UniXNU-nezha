@@ -24,7 +24,7 @@ Target: `uni_nezha-ios27-reference` (`arm64e`, 4 KiB pages).
 | Video Codec (Iris VPU 4.0) | Working | Hardware H.264/HEVC decode & HEVC encode (`AVD`/`HEVCH8`), system VideoToolbox HEIC encoder (`H264H7.videoencoder`) |
 | Camera | Working | Metal Compute ISP; rear `0.6x` JN5 / `1x` OVX10500U / `3.2x` HPE + front `OV50M`, `AK7316`/`SEM1218S` AF, `PMH0101` flash & 10-step torch |
 | Wi-Fi 7 (`WCN7860`) | Working | `ath12k` Peach HW2.0, 2.4/5 GHz 160 MHz 802.11be MCS 13 (2882.3 Mbps PHY), dynamic `STA PS`, `NezhaNetHeal` |
-| Cellular & Audio | Working | SM8850 QRTR/QMI/IPA dual-SIM VoLTE voice, SMS, and data; AudioReach DSP + TAS amps (speaker, earpiece, microphone PCM) |
+| Cellular & Audio | Working | SM8850 QRTR/QMI/IPA dual-SIM VoLTE voice, SMS, and data (when baseband image is provided); AudioReach DSP + TAS amps (speaker, earpiece, microphone PCM) |
 | Bluetooth, GNSS & Sensors | Working | WCN7860 GENI UART Bluetooth (3.2 Mbps), QMI LOC GNSS (`NezhaLocation`), `LSM6DSV` CoreMotion, `TCS3760` proximity, `HAP530` haptics, `SC8585` fast charge |
 | System Services | Working | Persistent LaunchServices `.csstore` & `IconsCache`, Home Screen widgets, Dynamic Island, `AppSync27`, `SoftwareAES`, `AppleKeyStoreState`, `NezhaMiniAcm` |
 
@@ -43,7 +43,7 @@ Target: `uni_nezha-ios27-reference` (`arm64e`, 4 KiB pages).
 | `patches/xnu-12377/` | Device-scope XNU kernel integration series (`series.toml`) on YouNiXNU `uck-12377` |
 | `uefi/` | Source-only EDK2 firmware (`nezhaPkg`, `DarwinBootPkg`, `NezhaPinnedBootDxe`) and Android slot switcher (`dualboot/nezha_ios_switch.c`) |
 | `tools/prelink/` | Compact fileset prelinker with reviewed 24A446 iPhone14,4 symbol fixture (no external reference kernel required) |
-| `tools/package/` | End-to-end L4b/L5 image packaging suite (`build_image.py`, `pack_firmware.py`, `pack_gpuaddon.py`, `pack_bootimg.py`, `pack_ramdisk.py`, `build_uefi.py`, `seal_hmac.py`) |
+| `tools/package/` | End-to-end packaging suite (`build_userland_macos.py`, `build_uefi.py`, `extract_os_files.py`, `pack_adt.py`, `pack_firmware.py`, `pack_gpuaddon.py`, `pack_bootimg.py`, `pack_ramdisk.py`, `build_image.py`, `seal_hmac.py`) |
 | `tools/vroot/`, `tools/trustcache/`, `tools/pinfile/` | Standalone host utilities for owner-signed root policies (`VROOTB01`), TrustCache v2, and pinned-file raw storage |
 | `scripts/`, `tests/` | Build helpers and host unit tests |
 | `docs/` | [Architecture](docs/ARCHITECTURE.md), [Dual-Boot](docs/DUALBOOT.md), and [Hardware Verification](docs/HARDWARE-VERIFICATION.md) |
@@ -55,8 +55,7 @@ Target: `uni_nezha-ios27-reference` (`arm64e`, 4 KiB pages).
 ```sh
 repo init -u https://github.com/YouNiXNU/manifest -b main -m default.xml
 mkdir -p .repo/local_manifests
-curl -fsSL https://raw.githubusercontent.com/ht94911/UniXNU-nezha/main/local_manifests/nezha-kernel.xml \
-  -o .repo/local_manifests/nezha-kernel.xml
+curl -fsSL https://raw.githubusercontent.com/ht94911/UniXNU-nezha/main/local_manifests/nezha-kernel.xml   -o .repo/local_manifests/nezha-kernel.xml
 repo sync
 ```
 
@@ -68,7 +67,22 @@ repo sync
    - Decrypted `OS` (`043-69531-664.dmg`) and `Cryptex1,SystemOS` (`043-70042-713.dmg`) raw APFS images
    - IPSW TrustCaches (`043-69531-664.dmg.aea.trustcache`, `043-70042-713.dmg.aea.trustcache`)
 
-### 3. Build ADT and Raw Kernel (macOS, Xcode + iPhoneOS SDK)
+### 3. Generate Owner Root Key, Root Policy (`VROOTB01`), and Data Seed (`DBRDISK1`)
+
+Generate your device-owner RSA-3072 keypair and place the public key at `device/xiaomi/nezha/local/ios27-root-owner-public.pem` **before** building the kernel so the kernel trusts your signed `kernel.macho.vroot`:
+
+```sh
+python3 device/xiaomi/nezha/tools/vroot/make_ios27_vroot_bundle.py --gen-key   --private-key ./owner-priv.pem --public-key ./owner-pub.pem
+mkdir -p device/xiaomi/nezha/local
+cp ./owner-pub.pem device/xiaomi/nezha/local/ios27-root-owner-public.pem
+
+python3 device/xiaomi/nezha/tools/vroot/make_ios27_vroot_bundle.py   --private-key ./owner-priv.pem --public-key ./owner-pub.pem   --os-image /path/to/043-69531-664.dmg --systemos-image /path/to/043-70042-713.dmg   --out-dir ./vroot-out
+
+# Pack a sparse empty APFS Data volume (created via hdiutil on macOS) into DBRDISK1:
+python3 device/xiaomi/nezha/tools/package/pack_ramdisk.py pack   --input /path/to/data-seed.dmg --output ./scratch-data.img
+```
+
+### 4. Build ADT, Kernel, and All Userspace Modules (macOS, Xcode + iPhoneOS SDK)
 
 ```sh
 source build/envsetup.sh
@@ -77,58 +91,32 @@ m nothing
 m dtb
 m kernel-prep
 m kernel --usb-debug
+
+# Compile and 4 KiB ad-hoc sign all arm64e userspace components (including NativeAdrenoMetal.bundle):
+python3 device/xiaomi/nezha/tools/package/build_userland_macos.py   --work-dir ./userland-work   --out-dir ./userland-out
 ```
 
-### 4. Generate Owner Root Policy (`VROOTB01`) and Data Seed (`DBRDISK1`)
-
-```sh
-python3 device/xiaomi/nezha/tools/vroot/make_ios27_vroot_bundle.py --gen-key \
-  --private-key ./owner-priv.pem --public-key ./owner-pub.pem
-python3 device/xiaomi/nezha/tools/vroot/make_ios27_vroot_bundle.py \
-  --private-key ./owner-priv.pem --public-key ./owner-pub.pem \
-  --os-image /path/to/OS.dmg --systemos-image /path/to/SystemOS.dmg \
-  --out-dir ./vroot-out
-
-# Pack a sparse empty APFS Data volume (created via hdiutil on macOS) into DBRDISK1:
-python3 device/xiaomi/nezha/tools/package/pack_ramdisk.py pack \
-  --input /path/to/data-seed.dmg --output ./scratch-data.img
-```
+`build_userland_macos.py` supports `--only <group>` / `--skip <group>` (for example splitting `metal` and the remaining groups across parallel jobs).
 
 ### 5. Build UEFI Firmware (Linux)
 
 ```sh
-python3 device/xiaomi/nezha/tools/package/build_uefi.py \
-  --silicium-root /path/to/Mu-Silicium \
-  --out-dir ./uefi-out
+python3 device/xiaomi/nezha/tools/package/build_uefi.py   --silicium-root /path/to/Mu-Silicium   --out-dir ./uefi-out
 ```
 
 ### 6. Package Bootable `payload.img` and `boot.img` (Linux)
 
-Requires `python3` (with `capstone` for `tools/prelink/`), `dosfstools` (`mkfs.vfat`), and `mtools` (`mmd`, `mcopy`, `mshowfat`).
+Requires `python3` (with `capstone` for `tools/prelink/` and `pyfsapfs` for `--os-dmg`), `dosfstools` (`mkfs.vfat`), and `mtools` (`mmd`, `mcopy`, `mshowfat`).
 
 ```sh
-python3 device/xiaomi/nezha/tools/package/build_image.py \
-  --raw-kernel /path/to/mach.development.bcm2837.unstripped \
-  --adt /path/to/device-tree.adt \
-  --donor-kernelcache /path/to/kernelcache.decompressed \
-  --vroot ./vroot-out/kernel.macho.vroot \
-  --scratch-data ./scratch-data.img \
-  --ipsw-trustcaches /path/to/043-69531-664.dmg.aea.trustcache /path/to/043-70042-713.dmg.aea.trustcache \
-  --gpu-fw-dir /path/to/gpu-fw \
-  --audio-fw-dir /path/to/audio-fw \
-  --iris-fw /path/to/vpu33_4v.mbn \
-  --section-bin __nezsensor=/path/to/__nezsensor.bin \
-  --section-bin __nezcam=/path/to/__nezcam.bin \
-  --section-bin __nezaux=/path/to/__nezaux.bin \
-  --userland-dir /path/to/compiled-userland \
-  --vendor-firmware-dir /path/to/vendor-bt-wifi-fw \
-  --os-root /path/to/extracted-24A446-os-root \
-  --shim ./uefi-out/NezhaBootShim.bin \
-  --uefi-fd ./uefi-out/SILICIUM_UEFI.fd \
-  --out-dir ./out-image
+python3 device/xiaomi/nezha/tools/package/build_image.py   --raw-kernel /path/to/mach.development.bcm2837.unstripped   --base-adt /path/to/device-tree.normalized.adt   --root-extents /path/to/root-extents.json   --data-extents /path/to/data-extents.json   --unique-chip-id <16-hex-nonzero-bytes>   --donor-kernelcache /path/to/kernelcache.decompressed   --vroot ./vroot-out/kernel.macho.vroot   --scratch-data ./scratch-data.img   --ipsw-trustcaches /path/to/043-69531-664.dmg.aea.trustcache /path/to/043-70042-713.dmg.aea.trustcache   --gpu-fw-dir /path/to/gpu-fw   --audio-fw-dir /path/to/audio-fw   --iris-fw /path/to/vpu33_4v.mbn   --userland-dir ./userland-out   --vendor-firmware-dir /path/to/vendor-bt-wifi-fw   --os-dmg /path/to/043-69531-664.dmg   --shim ./uefi-out/NezhaBootShim.bin   --uefi-fd ./uefi-out/SILICIUM_UEFI.fd   --allow-empty-optional   --out-dir ./out-image
 ```
 
-For minimal bring-up without optional audio/sensor/camera sections, pass `--allow-empty-optional`. To overlay additional userspace modules, pass `--extra-userland <dir>` (and optional `--patch-dylib OS_REL:ADDON_REL:DYLIB_PATH:weak|required`).
+Notes:
+- **`--unique-chip-id`**: 16 hex characters representing 8 nonzero bytes (e.g. `a1b2c3d4e5f60708`). `AppleKeyStoreState` binds the persistent APFS Data keybag to this value; choose any 8 nonzero bytes for a fresh Data volume and reuse the same value on all subsequent boots of that volume.
+- **Stock OS files**: Pass `--os-dmg` (extracted automatically via `extract_os_files.py`) or a pre-extracted `--os-root` directory.
+- **Cellular baseband (optional)**: By default, `com.apple.CommCenter` is disabled when `/chosen/nezha-baseband` is inactive so Wi-Fi-only builds boot cleanly without a baseband image. Supplying `/chosen/nezha-baseband = 1` and baseband extents via `--chosen-json` enables `QcomBaseband` and automatically re-enables `CommCenter`.
+- **Optional userspace overlays**: Pass `--extra-userland <dir>` and repeatable `--patch-dylib OS_REL:ADDON_REL:DYLIB_PATH:weak|required` flags.
 
 ### 7. Non-Destructive Boot
 
