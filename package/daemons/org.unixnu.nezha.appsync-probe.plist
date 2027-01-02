@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnablePressuredExit</key>
+	<false/>
+	<key>EnableTransactions</key>
+	<true/>
+	<key>JetsamProperties</key>
+	<dict>
+		<key>JetsamPriority</key>
+		<integer>30</integer>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>org.unixnu.nezha.appsync-probe</string>
+	<key>LaunchOnlyOnce</key>
+	<false/>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/libexec/unixnu-appsync-probe</string>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>StandardErrorPath</key>
+	<string>/private/var/mobile/Library/Logs/appsync-probe.stderr</string>
+	<key>StandardOutPath</key>
+	<string>/private/var/mobile/Library/Logs/appsync-probe.stdout</string>
+	<key>UserName</key>
+	<string>root</string>
+</dict>
+</plist>
