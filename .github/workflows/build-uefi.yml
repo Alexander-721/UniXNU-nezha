@@ -1,0 +1,72 @@
+name: build-uefi
+
+# Builds NezhaBootShim.bin and SILICIUM_UEFI.fd on Linux from uefi/{nezhaPkg,DarwinBootPkg,UniXNUPkg}
+# and Project-Silicium/Mu-Silicium (all submodules).
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_ref:
+        description: "YouNiXNU/manifest branch or pinned commit"
+        type: string
+        default: "main"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-uefi-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out CI inputs
+        uses: actions/checkout@v4
+        with:
+          path: ci
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu nasm iasl uuid-dev build-essential python3 python3-venv git curl ca-certificates
+
+      - name: Sync device tree and Mu-Silicium
+        env:
+          MANIFEST_REF: ${{ inputs.manifest_ref }}
+        run: |
+          set -e
+          mkdir -p ws/.repo/local_manifests
+          cd ws
+          repo init -u https://github.com/YouNiXNU/manifest -b "$MANIFEST_REF" -m default.xml --no-repo-verify
+          curl -fsSL https://raw.githubusercontent.com/ht94911/UniXNU-nezha/main/local_manifests/nezha-kernel.xml \
+            -o .repo/local_manifests/nezha-kernel.xml
+          python3 "$GITHUB_WORKSPACE/ci/fix_nezha_manifest.py" .repo/local_manifests/nezha-kernel.xml
+          repo sync -c -j8 --no-tags
+          echo "device commit: $(git -C device/xiaomi/nezha rev-parse HEAD)"
+          cd "$GITHUB_WORKSPACE"
+          git clone --depth 1 --recurse-submodules --shallow-submodules \
+            https://github.com/Project-Silicium/Mu-Silicium.git Mu-Silicium
+          git -C Mu-Silicium submodule update --init --recursive
+
+      - name: Build UEFI
+        run: |
+          set -e
+          cd ws
+          python3 device/xiaomi/nezha/tools/package/build_uefi.py \
+            --silicium-root "$GITHUB_WORKSPACE/Mu-Silicium" \
+            --out-dir "$GITHUB_WORKSPACE/uefi-out" \
+            --target DEBUG --toolchain CLANGPDB
+          ls -lh "$GITHUB_WORKSPACE/uefi-out"
+
+      - name: Upload UEFI artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nezha-uefi-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            uefi-out/**
