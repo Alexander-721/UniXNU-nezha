@@ -1,0 +1,146 @@
+name: build-userland
+
+# Builds the base ADT and the macOS userland package for Xiaomi 17 Ultra (nezha)
+# from the latest upstream main.  The kernel raw image is built by build-nezha.
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_ref:
+        description: "YouNiXNU/manifest branch or pinned commit"
+        type: string
+        default: "main"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-userland-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 360
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_ENV_HINTS: 1
+    steps:
+      - name: Check out CI inputs
+        uses: actions/checkout@v4
+        with:
+          path: ci
+
+      - name: Select Xcode
+        run: |
+          XCODE_DEV=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_26" ] && [ -d "$LATEST_26/Contents/Developer" ]; then
+              XCODE_DEV="$LATEST_26/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              XCODE_DEV="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          [ -n "$XCODE_DEV" ] || { echo "No usable Xcode installation found under /Applications" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install host tools
+        run: |
+          set -eo pipefail
+          install_tool() {
+            if command -v "$1" >/dev/null 2>&1; then echo "have $1: $(command -v "$1")"; return 0; fi
+            brew install --force-bottle "$1" 2>/dev/null || brew install "$1"
+          }
+          for tool in repo dtc cmake mtools ninja bison pkgconf unifdef zstd lzfse glslang rustup; do install_tool "$tool"; done
+          BREW_REAL="$(command -v brew)"
+          LLVM_ROOT="$(brew --prefix llvm@20 2>/dev/null || true)"
+          if [ -z "$LLVM_ROOT" ] || ! test -x "$LLVM_ROOT/bin/llvm-objdump"; then
+            brew install --force-bottle llvm@20 2>/dev/null || brew install llvm@20
+            LLVM_ROOT="$(brew --prefix llvm@20)"
+          fi
+          if ! test -x "$(brew --prefix openssl@3)/bin/openssl"; then
+            brew install --force-bottle openssl@3 2>/dev/null || brew install openssl@3
+          fi
+          mkdir -p "$RUNNER_TEMP/host-tools"
+          for t in llvm-objdump llvm-objcopy llvm-nm llvm-ar; do ln -sf "$LLVM_ROOT/bin/$t" "$RUNNER_TEMP/host-tools/$t"; done
+          cat > "$RUNNER_TEMP/host-tools/brew" <<EOF
+          #!/bin/bash
+          if [[ "\$#" -eq 2 && "\$1" == "--prefix" && "\$2" == "llvm" ]]; then
+            printf '%s\n' "$LLVM_ROOT"
+          else
+            exec "$BREW_REAL" "\$@"
+          fi
+          EOF
+          chmod 755 "$RUNNER_TEMP/host-tools/brew"
+          echo "$RUNNER_TEMP/host-tools" >> "$GITHUB_PATH"
+          echo "UNIXNU_LLVM_OBJDUMP=$LLVM_ROOT/bin/llvm-objdump" >> "$GITHUB_ENV"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/uni-venv"
+          "$RUNNER_TEMP/uni-venv/bin/pip" install --quiet meson Mako MarkupSafe packaging PyYAML ply
+          echo "$RUNNER_TEMP/uni-venv/bin" >> "$GITHUB_PATH"
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src || true
+          rustup default 1.98.0 || true
+          rustup target add arm64e-apple-ios --toolchain 1.98.0 || true
+
+      - name: Sync upstream workspace
+        env:
+          MANIFEST_REF: ${{ inputs.manifest_ref }}
+        run: |
+          set -e
+          mkdir -p ws/.repo/local_manifests
+          cd ws
+          repo init -u https://github.com/YouNiXNU/manifest -b "$MANIFEST_REF" -m default.xml --no-repo-verify
+          curl -fsSL https://raw.githubusercontent.com/ht94911/UniXNU-nezha/main/local_manifests/nezha-kernel.xml \
+            -o .repo/local_manifests/nezha-kernel.xml
+          python3 "$GITHUB_WORKSPACE/ci/fix_nezha_manifest.py" .repo/local_manifests/nezha-kernel.xml
+          repo sync -c -j8 --no-tags
+          echo "device commit: $(git -C device/xiaomi/nezha rev-parse HEAD)"
+          mkdir -p device/xiaomi/nezha/local
+          install -m 644 "$GITHUB_WORKSPACE/ci/ios27-root-owner-public.pem" \
+            device/xiaomi/nezha/local/ios27-root-owner-public.pem
+          echo "NEZHA_OWNER_PUBLIC_KEY=$PWD/device/xiaomi/nezha/local/ios27-root-owner-public.pem" >> "$GITHUB_ENV"
+          python3 "$GITHUB_WORKSPACE/ci/patch_nezha_products.py" \
+            "$PWD/device/xiaomi/nezha/products.toml"
+
+      - name: Build base ADT and userland
+        working-directory: ws
+        run: |
+          set -eo pipefail
+          source build/envsetup.sh
+          lunch uni_nezha-ios27-reference
+          m nothing
+          m dtb
+          python3 device/xiaomi/nezha/tools/package/build_userland_macos.py \
+            --work-dir "$RUNNER_TEMP/nezha-userland-work" \
+            --out-dir "$GITHUB_WORKSPACE/userland-out" \
+            --jobs 4
+
+      - name: Create scratch Data seed (DBRDISK1)
+        run: |
+          set -eo pipefail
+          hdiutil create -size 512m -fs APFS -volname Data -layout NONE -format UDRW "$RUNNER_TEMP/data-seed.dmg"
+          python3 ws/device/xiaomi/nezha/tools/package/pack_ramdisk.py pack \
+            --input "$RUNNER_TEMP/data-seed.dmg" \
+            --output "$GITHUB_WORKSPACE/scratch-data.img"
+
+      - name: Upload userland and ADT artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nezha-userland-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            userland-out/**
+            scratch-data.img
+            ws/out/uni_nezha-ios27/global__reference/dtb/**
+            ws/out/uni_nezha-ios27/global__reference/manifests/**
+            ws/out/uni_nezha-ios27/global__reference/logs/**
