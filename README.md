@@ -33,7 +33,7 @@ Target: `uni_nezha-ios27-reference` (`arm64e`, 4 KiB pages).
 | Path | Description |
 | --- | --- |
 | `device.toml`, `BoardConfig.toml`, `products.toml` | YouNiXNU device, board, kernel, DTB/ADT, and `uni_nezha` product definitions |
-| `local_manifests/nezha.xml` | `repo` local manifest fragment mapping `device/xiaomi/nezha`, `hardware/qcom/sm8850`, and `profiles/os` |
+| `local_manifests/` | `repo` local manifests (`nezha.xml` for L1–L3 checks, `nezha-kernel.xml` for full L1–L4 kernel builds) |
 | `profiles/os/` | iOS 27.0.1 (`24A446`) OS profile, kconfig fragment, and ABI definitions |
 | `soc/` | Qualcomm SM8850 (Kaanapali) platform layer (`sm8850.dtsi`, `Sm8850SpmiV8`, `Sm8850Rpmh.c`, SoC configs and tests) |
 | `adt/`, `configs/`, `dts/` | Board DTS (`nezha.dts`), ADT generation pipeline (`adt/ios27.toml`), and kernel defconfig (`nezha_ios27_defconfig`) |

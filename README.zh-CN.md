@@ -33,7 +33,7 @@
 | 路径 | 说明 |
 | --- | --- |
 | `device.toml`、`BoardConfig.toml`、`products.toml` | YouNiXNU 设备、板级、内核、DTB/ADT 与 `uni_nezha` 产品定义 |
-| `local_manifests/nezha.xml` | `repo` 本地清单片段，自动映射 `device/xiaomi/nezha`、`hardware/qcom/sm8850` 与 `profiles/os` |
+| `local_manifests/` | `repo` 本地清单（`nezha.xml` 用于 L1–L3 校验，`nezha-kernel.xml` 用于完整 L1–L4 内核构建） |
 | `profiles/os/` | iOS 27.0.1（`24A446`）OS Profile、内核配置片段与 ABI 定义 |
 | `soc/` | 高通 SM8850（Kaanapali）SoC 公共层（`sm8850.dtsi`、`Sm8850SpmiV8`、`Sm8850Rpmh.c`、配置与测试） |
 | `adt/`、`configs/`、`dts/` | 板级设备树（`nezha.dts`）、ADT 生成管线（`adt/ios27.toml`）与内核配置（`nezha_ios27_defconfig`） |
